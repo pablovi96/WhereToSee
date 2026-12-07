@@ -10,6 +10,7 @@ Candidate _c(int id, List<int> genres, double vote, {int votes = 1000}) => Candi
     );
 
 void main() {
+  tasteTests();
   const drama = 18, crime = 80, comedy = 35;
 
   test('primero las que tienen todos los géneros, luego por puntuación', () {
@@ -45,5 +46,71 @@ void main() {
       exclude: (_) => false,
     );
     expect(r.map((x) => x.candidate.item.id), [2, 1]);
+  });
+}
+
+MovieMeta _meta({
+  List<int> genres = const [],
+  List<int> directors = const [],
+  List<int> cast = const [],
+  double vote = 7.5,
+  int votes = 5000,
+}) =>
+    MovieMeta(
+      genres: genres,
+      directors: directors,
+      cast: cast,
+      writers: const [],
+      producers: const [],
+      names: const {},
+      vote: vote,
+      votes: votes,
+    );
+
+void tasteTests() {
+  const drama = 18, thriller = 53, comedy = 35;
+  const villeneuve = 137427, nolan = 525, bay = 865;
+
+  test('géneros: parecido de Jaccard', () {
+    expect(genreSimilarity([drama, thriller], [drama, thriller]), 1.0);
+    expect(genreSimilarity([drama], [drama, thriller]), 0.5);
+    expect(genreSimilarity([comedy], [drama]), 0.0);
+  });
+
+  test('la nota ajustada castiga los pocos votos', () {
+    expect(qualityScore(8.5, 20), lessThan(qualityScore(8.2, 20000)));
+  });
+
+  test('perfil: le gusta Villeneuve y no Michael Bay', () {
+    final p = buildProfile([
+      (_meta(genres: [drama, thriller], directors: [villeneuve]), 5.0),
+      (_meta(genres: [thriller], directors: [villeneuve]), 4.5),
+      (_meta(genres: [drama], directors: [nolan]), 4.0),
+      (_meta(genres: [comedy], directors: [bay]), 1.5),
+      (_meta(genres: [comedy], directors: [bay]), 2.0),
+    ]);
+    expect(p.directors[villeneuve]!, greaterThan(0.5));
+    expect(p.directors[bay]!, lessThan(0));
+    expect(p.genres[thriller]!, greaterThan(p.genres[comedy]!));
+
+    final likes = tasteScore(p, _meta(genres: [thriller], directors: [villeneuve]));
+    final dislikes = tasteScore(p, _meta(genres: [comedy], directors: [bay]));
+    expect(likes, greaterThan(dislikes));
+  });
+
+  test('suavizado: una sola película no pesa como varias', () {
+    final p = buildProfile([
+      (_meta(directors: [nolan]), 5.0),
+      (_meta(directors: [villeneuve]), 5.0),
+      (_meta(directors: [villeneuve]), 5.0),
+      (_meta(directors: [villeneuve]), 5.0),
+      (_meta(directors: [bay]), 2.0),
+    ]);
+    expect(p.directors[villeneuve]!, greaterThan(p.directors[nolan]!));
+  });
+
+  test('peso de la nota: por encima de tu media suma, por debajo resta', () {
+    expect(ratingWeight(5, 3.5), greaterThan(0));
+    expect(ratingWeight(2, 3.5), lessThan(0));
   });
 }

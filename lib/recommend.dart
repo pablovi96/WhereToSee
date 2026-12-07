@@ -19,7 +19,8 @@ class _RecommendScreenState extends State<RecommendScreen> {
 
   String _type = 'movie';
   final Set<int> _genres = {};
-  MediaItem? _similar;
+  final List<MediaItem> _similars = [];
+  bool _taste = false; // false: por criterios; true: según mis gustos
   Person? _person;
   bool _asDirector = false;
   bool _onlyMine = false;
@@ -43,7 +44,7 @@ class _RecommendScreenState extends State<RecommendScreen> {
   RecQuery get _query => RecQuery(
         type: _type,
         genres: {..._genres},
-        similar: _similar,
+        similars: [..._similars],
         person: _person,
         asDirector: _asDirector,
         onlyMine: _onlyMine,
@@ -54,15 +55,33 @@ class _RecommendScreenState extends State<RecommendScreen> {
     setState(() {
       _type = t;
       _genres.clear(); // los géneros de películas y series son distintos
-      _similar = null;
+      _similars.clear();
       _result = null;
       _error = null;
     });
   }
 
+  @override
+  void initState() {
+    super.initState();
+    Library.instance.addListener(_onLibraryChanged);
+  }
+
+  @override
+  void dispose() {
+    Library.instance.removeListener(_onLibraryChanged);
+    super.dispose();
+  }
+
+  void _onLibraryChanged() {
+    if (mounted) setState(() {});
+  }
+
+  bool get _canRun => _taste ? Library.instance.ratedCount >= minRatingsForTaste : !_query.isEmpty;
+
   Future<void> _run() async {
     final q = _query;
-    if (q.isEmpty) return;
+    if (!_canRun) return;
     final id = ++_requestId;
     setState(() {
       _loading = true;
@@ -71,12 +90,19 @@ class _RecommendScreenState extends State<RecommendScreen> {
     });
     try {
       final lib = Library.instance;
-      final r = await recommend(
-        q,
-        isWatched: lib.isWatched,
-        region: AppState.instance.home.value,
-        myProviders: lib.myProviders,
-      );
+      final r = _taste
+          ? await recommendForMe(
+              type: _type,
+              onlyMine: _onlyMine,
+              region: AppState.instance.home.value,
+              myProviders: lib.myProviders,
+            )
+          : await recommend(
+              q,
+              isWatched: lib.isWatched,
+              region: AppState.instance.home.value,
+              myProviders: lib.myProviders,
+            );
       if (!mounted || id != _requestId) return;
       setState(() => _result = r);
     } on TmdbException catch (e) {
@@ -102,6 +128,21 @@ class _RecommendScreenState extends State<RecommendScreen> {
         padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
         children: [
           Center(
+            child: SegmentedButton<bool>(
+              segments: [
+                ButtonSegment(value: false, label: Text(tr('Por criterios', 'By criteria')), icon: const Icon(Icons.tune)),
+                ButtonSegment(value: true, label: Text(tr('Según mis gustos', 'For me')), icon: const Icon(Icons.favorite_border)),
+              ],
+              selected: {_taste},
+              onSelectionChanged: (s) => setState(() {
+                _taste = s.first;
+                _result = null;
+                _error = null;
+              }),
+            ),
+          ),
+          const SizedBox(height: 12),
+          Center(
             child: SegmentedButton<String>(
               segments: [
                 ButtonSegment(value: 'movie', label: Text(tr('Película', 'Movie')), icon: Icon(Icons.movie_outlined)),
@@ -113,6 +154,7 @@ class _RecommendScreenState extends State<RecommendScreen> {
           ),
           const SizedBox(height: 18),
 
+          if (!_taste) ...[
           // --- Géneros
           _SectionTitle(tr('Géneros', 'Genres'), trailing: _genres.isEmpty ? null : tr('Uno o varios', 'One or more')),
           FutureBuilder<Map<int, String>>(
@@ -140,25 +182,37 @@ class _RecommendScreenState extends State<RecommendScreen> {
           const SizedBox(height: 18),
 
           // --- Similar a
-          _SectionTitle(isTv ? tr('Serie similar a', 'Series similar to') : tr('Película similar a', 'Movie similar to')),
-          if (_similar != null)
+          _SectionTitle(
+            isTv ? tr('Serie similar a', 'Series similar to') : tr('Película similar a', 'Movie similar to'),
+            trailing: tr('Hasta 2', 'Up to 2'),
+          ),
+          for (final s in _similars)
             Align(
               alignment: Alignment.centerLeft,
-              child: InputChip(
-                avatar: const Icon(Icons.movie_filter_outlined, size: 18),
-                label: Text('${_similar!.title}${_similar!.year.isEmpty ? '' : ' (${_similar!.year})'}'),
-                onDeleted: () => setState(() => _similar = null),
+              child: Padding(
+                padding: const EdgeInsets.only(bottom: 6),
+                child: InputChip(
+                  avatar: const Icon(Icons.movie_filter_outlined, size: 18),
+                  label: Text('${s.title}${s.year.isEmpty ? '' : ' (${s.year})'}'),
+                  onDeleted: () => setState(() => _similars.remove(s)),
+                ),
               ),
-            )
-          else
+            ),
+          if (_similars.length < 2)
             SearchPicker<MediaItem>(
-              key: ValueKey('similar-$_type'),
-              hint: isTv ? tr('Busca una serie', 'Search for a series') : tr('Busca una película', 'Search for a movie'),
+              key: ValueKey('similar-$_type-${_similars.length}'),
+              hint: _similars.isNotEmpty
+                  ? tr('Añade otra (opcional)', 'Add another (optional)')
+                  : isTv
+                      ? tr('Busca una serie', 'Search for a series')
+                      : tr('Busca una película', 'Search for a movie'),
               search: (q) => Tmdb.instance.searchTitles(q, _type),
               title: (m) => m.title,
               subtitle: (m) => m.year.isEmpty ? '' : m.year,
               imagePath: (m) => m.posterPath,
-              onPicked: (m) => setState(() => _similar = m),
+              onPicked: (m) => setState(() {
+                if (!_similars.any((x) => keyOf(x) == keyOf(m))) _similars.add(m);
+              }),
             ),
           const SizedBox(height: 18),
 
@@ -194,6 +248,8 @@ class _RecommendScreenState extends State<RecommendScreen> {
                 _asDirector = p.isDirector;
               }),
             ),
+          ] else
+            _TasteInfo(),
           const SizedBox(height: 12),
 
           // --- Solo en mis plataformas
@@ -211,18 +267,32 @@ class _RecommendScreenState extends State<RecommendScreen> {
           ),
           const SizedBox(height: 8),
           FilledButton.icon(
-            onPressed: _query.isEmpty || _loading ? null : _run,
-            icon: const Icon(Icons.auto_awesome),
+            onPressed: !_canRun || _loading ? null : _run,
+            icon: Icon(_taste ? Icons.favorite : Icons.auto_awesome),
             label: Text(isTv ? tr('Recomiéndame una serie', 'Recommend me a series') : tr('Recomiéndame una película', 'Recommend me a movie')),
           ),
-          if (_query.isEmpty)
+          if (!_taste && _query.isEmpty)
             Padding(
               padding: const EdgeInsets.only(top: 6),
               child: Text(tr('Elige al menos un género, un título o una persona.', 'Choose at least a genre, a title or a person.'),
                   textAlign: TextAlign.center, style: TextStyle(color: muted, fontSize: 12)),
             ),
           const SizedBox(height: 20),
-          if (_loading) const Center(child: CircularProgressIndicator()),
+          if (_loading)
+            Center(
+              child: Column(
+                children: [
+                  const CircularProgressIndicator(),
+                  const SizedBox(height: 10),
+                  Text(
+                    _taste
+                        ? tr('Analizando tus gustos…', 'Analysing your taste…')
+                        : tr('Buscando entre directores, actores y colaboradores…', 'Searching directors, actors and collaborators…'),
+                    style: TextStyle(color: muted, fontSize: 12),
+                  ),
+                ],
+              ),
+            ),
           if (_error != null) MessageView(icon: Icons.error_outline, text: _error!),
           if (!_loading && _result != null) _buildResults(context),
         ],
@@ -250,14 +320,20 @@ class _RecommendScreenState extends State<RecommendScreen> {
           builder: (context, snap) {
             final names = snap.data ?? const <int, String>{};
             final top = visible.first;
+            final summary = result.summary;
             return Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
+                if (summary != null)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 8),
+                    child: Text(summary, style: TextStyle(color: Theme.of(context).colorScheme.onSurfaceVariant)),
+                  ),
                 _TopPick(
                   rec: top,
                   genreNames: names,
                   requiredCount: result.requiredGenres.length,
-                  person: _person,
+                  person: _taste ? null : _person,
                   onNext: visible.length > 1
                       ? () => setState(() => _dismissed.add(keyOf(top.candidate.item)))
                       : null,
@@ -347,7 +423,11 @@ class _TopPick extends StatelessWidget {
       if (requiredCount > 0)
         rec.matchedGenres.length == requiredCount
             ? (requiredCount == 1 ? tr('Tiene el género que buscas', 'Has the genre you want') : tr('Tiene todos los géneros que buscas', 'Has all the genres you want'))
-            : tr('Comparte ', 'Shares ') + '${rec.matchedGenres.map((g) => genreNames[g] ?? '').where((s) => s.isNotEmpty).join(', ')}',
+            : tr('Comparte ', 'Shares ') + '${rec.matchedGenres.map((g) => genreNames[g] ?? '').where((s) => s.isNotEmpty).join(', ')}'
+      else if (rec.matchedGenres.isNotEmpty && rec.reasons.isEmpty)
+        tr('Géneros en común: ', 'Shared genres: ') +
+            rec.matchedGenres.map((g) => genreNames[g] ?? '').where((s) => s.isNotEmpty).join(', '),
+      ...rec.reasons,
       if (person != null) tr('Con ${person!.name}', 'With ${person!.name}'),
     ];
 
@@ -539,6 +619,48 @@ class _SearchPickerState<T> extends State<SearchPicker<T>> {
               },
             ),
       ],
+    );
+  }
+}
+
+/// Aviso del modo "Según mis gustos": cuántas notas llevas y dónde puntuar.
+class _TasteInfo extends StatelessWidget {
+  const _TasteInfo();
+
+  @override
+  Widget build(BuildContext context) {
+    final muted = Theme.of(context).colorScheme.onSurfaceVariant;
+    final n = Library.instance.ratedCount;
+    final ready = n >= minRatingsForTaste;
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              ready
+                  ? tr('Basado en tus $n puntuaciones: directores, actores, géneros y colaboradores que te gustan (y los que no).',
+                      'Based on your $n ratings: directors, actors, genres and collaborators you like (and those you don’t).')
+                  : tr('Puntúa al menos $minRatingsForTaste películas o series que hayas visto (llevas $n). Cuantas más puntúes, mejor acertará.',
+                      'Rate at least $minRatingsForTaste movies or series you’ve watched (you have $n). The more you rate, the better it gets.'),
+            ),
+            const SizedBox(height: 8),
+            Text(
+              tr('Para puntuar: abre una película y toca las estrellas.', 'To rate: open a title and tap the stars.'),
+              style: TextStyle(color: muted, fontSize: 12),
+            ),
+            const SizedBox(height: 8),
+            OutlinedButton.icon(
+              onPressed: () => Navigator.of(context).push(
+                MaterialPageRoute<void>(builder: (_) => const MyListScreen(initialTab: 1)),
+              ),
+              icon: const Icon(Icons.star_outline),
+              label: Text(tr('Ver mis vistas', 'My watched')),
+            ),
+          ],
+        ),
+      ),
     );
   }
 }

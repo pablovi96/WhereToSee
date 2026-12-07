@@ -289,3 +289,231 @@ extension TmdbRecommender on Tmdb {
         .toList();
   }
 }
+
+// ---------------------------------------------------------------------------
+// Créditos completos y red de colaboradores (recomendadores avanzados)
+// ---------------------------------------------------------------------------
+
+/// Lo que necesitamos de una película o serie para compararla con otras.
+class MovieMeta {
+  MovieMeta({
+    required this.genres,
+    required this.directors,
+    required this.cast,
+    required this.writers,
+    required this.producers,
+    required this.names,
+    required this.vote,
+    required this.votes,
+  });
+
+  final List<int> genres;
+  final List<int> directors; // en series: creadores
+  final List<int> cast; // reparto principal, en orden
+  final List<int> writers;
+  final List<int> producers;
+  final Map<int, String> names;
+  final double vote;
+  final int votes;
+
+  Map<String, dynamic> toJson() => {
+        'g': genres,
+        'd': directors,
+        'c': cast,
+        'w': writers,
+        'p': producers,
+        'n': {for (final e in names.entries) '${e.key}': e.value},
+        'v': vote,
+        'vc': votes,
+      };
+
+  factory MovieMeta.fromJson(Map<String, dynamic> j) {
+    List<int> ints(Object? v) => ((v as List?) ?? const []).whereType<int>().toList();
+    final n = <int, String>{};
+    ((j['n'] as Map?) ?? const {}).forEach((k, v) {
+      final id = int.tryParse('$k');
+      if (id != null && v is String) n[id] = v;
+    });
+    return MovieMeta(
+      genres: ints(j['g']),
+      directors: ints(j['d']),
+      cast: ints(j['c']),
+      writers: ints(j['w']),
+      producers: ints(j['p']),
+      names: n,
+      vote: ((j['v'] ?? 0) as num).toDouble(),
+      votes: ((j['vc'] ?? 0) as num).toInt(),
+    );
+  }
+}
+
+/// Participación de una persona en una obra: director, producer, writer, cast.
+class WorkCredit {
+  WorkCredit(this.candidate, this.roles);
+  final Candidate candidate;
+  final Set<String> roles;
+}
+
+/// Colaborador habitual de un director.
+class Collaborator {
+  Collaborator({required this.id, required this.name, required this.strength, required this.role});
+  final int id;
+  final String name;
+
+  /// 0..1: en qué proporción de las películas del director aparece.
+  final double strength;
+
+  /// 'director' (dirige o produce), 'writer' o 'cast'.
+  final String role;
+}
+
+const _directorJobs = {'Director', 'Creator'};
+const _producerJobs = {'Producer', 'Executive Producer'};
+const _writerJobs = {'Screenplay', 'Writer', 'Story', 'Novel', 'Teleplay'};
+
+final Map<String, Future<MovieMeta>> _metaCache = {};
+final Map<String, Future<List<WorkCredit>>> _workCache = {};
+final Map<String, Future<List<Collaborator>>> _collabCache = {};
+
+Future<T> _cached<T>(Map<String, Future<T>> cache, String key, Future<T> Function() load) {
+  return cache.putIfAbsent(key, () {
+    final f = load();
+    // Si falla, se olvida para poder reintentar (el error llega igualmente a quien espera).
+    f.then<void>((_) {}, onError: (Object _) {
+      cache.remove(key);
+    });
+    return f;
+  });
+}
+
+extension TmdbCredits on Tmdb {
+  Future<MovieMeta> meta(MediaItem m) => _cached(_metaCache, '${m.mediaType}:${m.id}', () async {
+        final d = await _get('/${m.mediaType}/${m.id}', {
+          'language': tmdbLanguage,
+          'append_to_response': 'credits',
+        }) as Map<String, dynamic>;
+        final names = <int, String>{};
+        final credits = (d['credits'] as Map<String, dynamic>?) ?? const {};
+        final crew = ((credits['crew'] as List?) ?? const []).cast<Map<String, dynamic>>();
+        final castRaw = ((credits['cast'] as List?) ?? const []).cast<Map<String, dynamic>>().toList()
+          ..sort((a, b) => ((a['order'] ?? 999) as num).compareTo((b['order'] ?? 999) as num));
+
+        List<int> pick(Iterable<Map<String, dynamic>> people, int max) {
+          final out = <int>[];
+          for (final p in people) {
+            final id = p['id'];
+            if (id is! int || out.contains(id)) continue;
+            out.add(id);
+            names[id] = (p['name'] ?? '') as String;
+            if (out.length >= max) break;
+          }
+          return out;
+        }
+
+        final directors = m.isTv
+            ? pick(((d['created_by'] as List?) ?? const []).cast<Map<String, dynamic>>(), 3)
+            : pick(crew.where((c) => c['job'] == 'Director'), 3);
+        return MovieMeta(
+          genres: ((d['genres'] as List?) ?? const [])
+              .cast<Map<String, dynamic>>()
+              .map((g) => g['id'])
+              .whereType<int>()
+              .toList(),
+          directors: directors,
+          cast: pick(castRaw, 6),
+          writers: pick(crew.where((c) => _writerJobs.contains(c['job'])), 4),
+          producers: pick(crew.where((c) => _producerJobs.contains(c['job'])), 6),
+          names: names,
+          vote: ((d['vote_average'] ?? 0) as num).toDouble(),
+          votes: ((d['vote_count'] ?? 0) as num).toInt(),
+        );
+      });
+
+  /// Todo lo que ha hecho una persona, con sus papeles en cada obra.
+  Future<List<WorkCredit>> personWork(int personId, String type) =>
+      _cached(_workCache, '$type:$personId', () async {
+        final data = await _get('/person/$personId/${type}_credits', {'language': tmdbLanguage})
+            as Map<String, dynamic>;
+        final byId = <int, WorkCredit>{};
+        void add(Map<String, dynamic> r, String role) {
+          if (r['adult'] == true) return;
+          final id = r['id'];
+          if (id is! int) return;
+          byId.putIfAbsent(id, () => WorkCredit(Candidate.fromJson(r, type), {})).roles.add(role);
+        }
+
+        for (final r in ((data['cast'] as List?) ?? const []).cast<Map<String, dynamic>>()) {
+          add(r, 'cast');
+        }
+        for (final r in ((data['crew'] as List?) ?? const []).cast<Map<String, dynamic>>()) {
+          final job = (r['job'] ?? '') as String;
+          if (_directorJobs.contains(job)) {
+            add(r, 'director');
+          } else if (_producerJobs.contains(job)) {
+            add(r, 'producer');
+          } else if (_writerJobs.contains(job)) {
+            add(r, 'writer');
+          }
+        }
+        return byId.values.toList();
+      });
+
+  /// Personas que repiten con un director en varias de sus obras más conocidas.
+  Future<List<Collaborator>> collaborators(int directorId, String type, {int films = 8}) =>
+      _cached(_collabCache, '$type:$directorId', () async {
+        final work = (await personWork(directorId, type))
+            .where((w) => w.roles.contains('director'))
+            .toList()
+          ..sort((a, b) => b.candidate.votes.compareTo(a.candidate.votes));
+        final top = work.take(films).toList();
+        if (top.length < 2) return <Collaborator>[];
+        final metas = await Future.wait(top.map((w) => meta(w.candidate.item).then<MovieMeta?>((m) => m).catchError((Object _) => null)));
+        final count = <int, int>{};
+        final role = <int, String>{};
+        final names = <int, String>{};
+        for (final m in metas.whereType<MovieMeta>()) {
+          final seen = <int>{};
+          void mark(Iterable<int> ids, String r) {
+            for (final id in ids) {
+              if (id == directorId || !seen.add(id)) continue;
+              count[id] = (count[id] ?? 0) + 1;
+              final prev = role[id];
+              // Dirigir/producir pesa más que escribir, y escribir más que actuar.
+              if (prev == null || (r == 'director') || (r == 'writer' && prev == 'cast')) role[id] = r;
+              names[id] = m.names[id] ?? names[id] ?? '';
+            }
+          }
+
+          mark(m.directors, 'director');
+          mark(m.producers, 'director');
+          mark(m.writers, 'writer');
+          mark(m.cast.take(4), 'cast');
+        }
+        final out = [
+          for (final e in count.entries)
+            if (e.value >= 2)
+              Collaborator(
+                id: e.key,
+                name: names[e.key] ?? '',
+                strength: e.value / top.length,
+                role: role[e.key] ?? 'cast',
+              ),
+        ]..sort((a, b) => b.strength.compareTo(a.strength));
+        return out.take(6).toList();
+      });
+
+  /// Recomendaciones y "parecidas" de TMDB para un título.
+  Future<List<Candidate>> related(MediaItem m) async {
+    final out = <Candidate>[];
+    for (final path in ['recommendations', 'similar']) {
+      try {
+        final data = await _get('/${m.mediaType}/${m.id}/$path', {'language': tmdbLanguage})
+            as Map<String, dynamic>;
+        out.addAll((data['results'] as List)
+            .cast<Map<String, dynamic>>()
+            .map((r) => Candidate.fromJson(r, m.mediaType)));
+      } catch (_) {}
+    }
+    return out;
+  }
+}

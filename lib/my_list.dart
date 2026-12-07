@@ -4,6 +4,7 @@ import 'l10n.dart';
 import 'library.dart';
 import 'main.dart';
 import 'open_in.dart';
+import 'stars.dart';
 import 'tmdb.dart';
 
 /// Tipos de acceso que cuentan como "lo puedo ver con lo que tengo".
@@ -318,8 +319,14 @@ class WatchedTab extends StatelessWidget {
                   ),
                 ),
                 title: Text(it.title),
-                subtitle: Text(
-                  '${it.year.isEmpty ? '' : '${it.year} · '}${it.mediaType == 'tv' ? tr('Serie', 'Series') : tr('Película', 'Movie')}',
+                subtitle: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      '${it.year.isEmpty ? '' : '${it.year} · '}${it.mediaType == 'tv' ? tr('Serie', 'Series') : tr('Película', 'Movie')}',
+                    ),
+                    StarRating(value: Library.instance.ratingOfKey(it.key), size: 16),
+                  ],
                 ),
                 onTap: () => Navigator.of(context).push(
                   MaterialPageRoute<void>(builder: (_) => DetailScreen(item: it.toMediaItem())),

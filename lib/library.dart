@@ -73,10 +73,19 @@ class Library extends ChangeNotifier {
   static const _kWatched = 'lib_watched';
   static const _kPending = 'lib_pending';
   static const _kProviders = 'lib_my_providers';
+  static const _kRatings = 'lib_ratings';
+  static const _kMeta = 'lib_meta';
 
   final Map<String, SavedItem> _watched = {};
   final Map<String, SavedItem> _pending = {};
   final Set<int> _myProviders = {};
+
+  /// Nota del usuario (0,5 a 5 estrellas) por clave 'tipo:id'.
+  final Map<String, double> _ratings = {};
+
+  /// Créditos de las películas puntuadas (géneros, director, reparto…),
+  /// guardados para no volver a pedirlos a TMDB.
+  final Map<String, Map<String, dynamic>> _meta = {};
 
   /// Más recientes primero.
   List<SavedItem> get watched => _sorted(_watched);
@@ -86,6 +95,19 @@ class Library extends ChangeNotifier {
   bool isWatched(MediaItem m) => _watched.containsKey(keyOf(m));
   bool isPending(MediaItem m) => _pending.containsKey(keyOf(m));
   bool hasProvider(int id) => _myProviders.contains(id);
+
+  double? ratingOf(MediaItem m) => _ratings[keyOf(m)];
+  double? ratingOfKey(String key) => _ratings[key];
+  Map<String, double> get ratings => Map.unmodifiable(_ratings);
+  int get ratedCount => _ratings.length;
+
+  /// Vistas que tienen nota, con su nota.
+  List<(SavedItem, double)> get ratedItems => [
+        for (final it in _sorted(_watched))
+          if (_ratings[it.key] != null) (it, _ratings[it.key]!),
+      ];
+
+  Map<String, dynamic>? metaOf(String key) => _meta[key];
 
   List<SavedItem> _sorted(Map<String, SavedItem> m) =>
       m.values.toList()..sort((a, b) => b.addedAt.compareTo(a.addedAt));
@@ -99,6 +121,24 @@ class Library extends ChangeNotifier {
       _myProviders
         ..clear()
         ..addAll(p.map(int.tryParse).whereType<int>());
+      _ratings.clear();
+      _meta.clear();
+      final rawRatings = prefs.getString(_kRatings);
+      if (rawRatings != null) {
+        try {
+          (jsonDecode(rawRatings) as Map<String, dynamic>).forEach((k, v) {
+            if (v is num) _ratings[k] = v.toDouble();
+          });
+        } catch (_) {}
+      }
+      final rawMeta = prefs.getString(_kMeta);
+      if (rawMeta != null) {
+        try {
+          (jsonDecode(rawMeta) as Map<String, dynamic>).forEach((k, v) {
+            if (v is Map<String, dynamic>) _meta[k] = v;
+          });
+        } catch (_) {}
+      }
       notifyListeners();
     } catch (_) {}
   }
@@ -121,6 +161,8 @@ class Library extends ChangeNotifier {
       await prefs.setString(_kWatched, jsonEncode(_watched.values.map((e) => e.toJson()).toList()));
       await prefs.setString(_kPending, jsonEncode(_pending.values.map((e) => e.toJson()).toList()));
       await prefs.setStringList(_kProviders, _myProviders.map((e) => '$e').toList());
+      await prefs.setString(_kRatings, jsonEncode(_ratings));
+      await prefs.setString(_kMeta, jsonEncode(_meta));
     } catch (_) {}
   }
 
@@ -130,6 +172,8 @@ class Library extends ChangeNotifier {
     if (_watched.remove(k) == null) {
       _watched[k] = SavedItem.fromMedia(m);
       _pending.remove(k);
+    } else {
+      _ratings.remove(k);
     }
     return _save();
   }
@@ -140,6 +184,7 @@ class Library extends ChangeNotifier {
     if (_pending.remove(k) == null) {
       _pending[k] = SavedItem.fromMedia(m);
       _watched.remove(k);
+      _ratings.remove(k);
     }
     return _save();
   }
@@ -147,6 +192,26 @@ class Library extends ChangeNotifier {
   Future<void> remove(SavedItem item) {
     _watched.remove(item.key);
     _pending.remove(item.key);
+    _ratings.remove(item.key);
+    return _save();
+  }
+
+  /// Puntuar marca la película como vista. [stars] null quita la nota.
+  Future<void> rate(MediaItem m, double? stars) {
+    final k = keyOf(m);
+    if (stars == null) {
+      _ratings.remove(k);
+    } else {
+      _ratings[k] = (stars * 2).round().clamp(1, 10) / 2;
+      _watched.putIfAbsent(k, () => SavedItem.fromMedia(m));
+      _pending.remove(k);
+    }
+    return _save();
+  }
+
+  /// Guarda los créditos de una película (para el recomendador según tus gustos).
+  Future<void> putMeta(String key, Map<String, dynamic> meta) {
+    _meta[key] = meta;
     return _save();
   }
 

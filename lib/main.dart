@@ -6,6 +6,7 @@ import 'l10n.dart';
 import 'library.dart';
 import 'my_list.dart';
 import 'recommend.dart';
+import 'stars.dart';
 import 'open_in.dart';
 import 'tmdb.dart';
 
@@ -570,7 +571,8 @@ class _DetailScreenState extends State<DetailScreen> {
                     final lib = Library.instance;
                     final seen = lib.isWatched(item);
                     final pending = lib.isPending(item);
-                    return Wrap(
+                    final rating = lib.ratingOf(item);
+                    final buttons = Wrap(
                       spacing: 8,
                       runSpacing: 8,
                       children: [
@@ -596,6 +598,30 @@ class _DetailScreenState extends State<DetailScreen> {
                                 icon: const Icon(Icons.bookmark_border),
                                 label: Text(tr('Pendiente', 'Watchlist')),
                               ),
+                      ],
+                    );
+                    return Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        buttons,
+                        const SizedBox(height: 10),
+                        Text(
+                          rating == null
+                              ? tr('Tu nota (toca para puntuar)', 'Your rating (tap to rate)')
+                              : tr('Tu nota: ${formatStars(rating)}', 'Your rating: ${formatStars(rating)}'),
+                          style: TextStyle(color: muted, fontSize: 12),
+                        ),
+                        Row(
+                          children: [
+                            StarRating(value: rating, onChanged: (v) => lib.rate(item, v)),
+                            if (rating != null)
+                              IconButton(
+                                tooltip: tr('Quitar nota', 'Clear rating'),
+                                icon: const Icon(Icons.close, size: 18),
+                                onPressed: () => lib.rate(item, null),
+                              ),
+                          ],
+                        ),
                       ],
                     );
                   },
