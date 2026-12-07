@@ -9,6 +9,8 @@ on:
 jobs:
   android:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     env:
       TMDB_KEY: ${{ secrets.TMDB_KEY }}
     steps:
@@ -82,3 +84,23 @@ jobs:
         with:
           name: aab-para-play-store
           path: build/app/outputs/bundle/release/app-release.aab
+
+      - name: Preparar descargas
+        run: |
+          VERSION=$(grep '^version:' pubspec.yaml | sed 's/version: *//; s/+.*//')
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+          mkdir -p dist
+          cp build/app/outputs/flutter-apk/app-release.apk "dist/WhereToSee-$VERSION.apk"
+          cp build/app/outputs/bundle/release/app-release.aab "dist/WhereToSee-$VERSION.aab"
+
+      # Descarga directa (sin iniciar sesión ni descomprimir) en la sección Releases.
+      - name: Publicar descargas en Releases
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: descarga-${{ github.ref_name }}
+          name: Where to See ${{ env.VERSION }} (${{ github.ref_name }}, compilación ${{ env.BUILD_NUMBER }})
+          prerelease: ${{ github.ref_name != 'main' }}
+          make_latest: ${{ github.ref_name == 'main' }}
+          files: |
+            dist/WhereToSee-${{ env.VERSION }}.apk
+            dist/WhereToSee-${{ env.VERSION }}.aab
