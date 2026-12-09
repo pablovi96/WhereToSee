@@ -305,9 +305,15 @@ class MovieMeta {
     required this.names,
     required this.vote,
     required this.votes,
+    this.keywords = const [],
+    this.keywordNames = const {},
   });
 
   final List<int> genres;
+
+  /// Etiquetas de TMDB sobre el argumento ("atraco", "venganza", "distopía"…).
+  final List<int> keywords;
+  final Map<int, String> keywordNames;
   final List<int> directors; // en series: creadores
   final List<int> cast; // reparto principal, en orden
   final List<int> writers;
@@ -325,15 +331,22 @@ class MovieMeta {
         'n': {for (final e in names.entries) '${e.key}': e.value},
         'v': vote,
         'vc': votes,
+        'k': keywords,
+        'kn': {for (final e in keywordNames.entries) '${e.key}': e.value},
       };
 
   factory MovieMeta.fromJson(Map<String, dynamic> j) {
     List<int> ints(Object? v) => ((v as List?) ?? const []).whereType<int>().toList();
-    final n = <int, String>{};
-    ((j['n'] as Map?) ?? const {}).forEach((k, v) {
-      final id = int.tryParse('$k');
-      if (id != null && v is String) n[id] = v;
-    });
+    Map<int, String> names(Object? raw) {
+      final out = <int, String>{};
+      ((raw as Map?) ?? const {}).forEach((k, v) {
+        final id = int.tryParse('$k');
+        if (id != null && v is String) out[id] = v;
+      });
+      return out;
+    }
+
+    final n = names(j['n']);
     return MovieMeta(
       genres: ints(j['g']),
       directors: ints(j['d']),
@@ -343,8 +356,13 @@ class MovieMeta {
       names: n,
       vote: ((j['v'] ?? 0) as num).toDouble(),
       votes: ((j['vc'] ?? 0) as num).toInt(),
+      keywords: ints(j['k']),
+      keywordNames: names(j['kn']),
     );
   }
+
+  /// Las guardadas antes de añadir etiquetas no las tienen: hay que pedirlas de nuevo.
+  static bool isCurrent(Map<String, dynamic> j) => j.containsKey('k');
 }
 
 /// Participación de una persona en una obra: director, producer, writer, cast.
@@ -390,7 +408,7 @@ extension TmdbCredits on Tmdb {
   Future<MovieMeta> meta(MediaItem m) => _cached(_metaCache, '${m.mediaType}:${m.id}', () async {
         final d = await _get('/${m.mediaType}/${m.id}', {
           'language': tmdbLanguage,
-          'append_to_response': 'credits',
+          'append_to_response': 'credits,keywords',
         }) as Map<String, dynamic>;
         final names = <int, String>{};
         final credits = (d['credits'] as Map<String, dynamic>?) ?? const {};
@@ -410,6 +428,12 @@ extension TmdbCredits on Tmdb {
           return out;
         }
 
+        final kwRaw = (d['keywords'] as Map<String, dynamic>?) ?? const {};
+        final kwList = ((kwRaw['keywords'] ?? kwRaw['results']) as List? ?? const []).cast<Map<String, dynamic>>();
+        final kwNames = <int, String>{
+          for (final k in kwList)
+            if (k['id'] is int) k['id'] as int: (k['name'] ?? '') as String,
+        };
         final directors = m.isTv
             ? pick(((d['created_by'] as List?) ?? const []).cast<Map<String, dynamic>>(), 3)
             : pick(crew.where((c) => c['job'] == 'Director'), 3);
@@ -426,6 +450,8 @@ extension TmdbCredits on Tmdb {
           names: names,
           vote: ((d['vote_average'] ?? 0) as num).toDouble(),
           votes: ((d['vote_count'] ?? 0) as num).toInt(),
+          keywords: kwNames.keys.toList(),
+          keywordNames: kwNames,
         );
       });
 

@@ -67,6 +67,15 @@ double genreSimilarity(Iterable<int> a, Iterable<int> b) {
   return sa.intersection(sb).length / sa.union(sb).length;
 }
 
+/// Parecido de argumento: etiquetas de TMDB en común (coseno), llevado a 0..1.
+/// Dos películas casi nunca comparten muchas etiquetas, así que 3 de 10 ya es mucho.
+double plotSimilarity(Iterable<int> a, Iterable<int> b) {
+  final sa = a.toSet(), sb = b.toSet();
+  if (sa.isEmpty || sb.isEmpty) return 0;
+  final cosine = sa.intersection(sb).length / math.sqrt(sa.length * sb.length);
+  return (cosine * 2).clamp(0.0, 1.0).toDouble();
+}
+
 /// Orden: primero las que tienen más géneros de los pedidos (todos > alguno),
 /// y a igualdad, la de mejor puntuación.
 List<Recommendation> rankCandidates(
@@ -316,32 +325,83 @@ Future<RecResult> _recommendSimilar(
 
   final seedGenreSets = seedMetas.map((m) => m.genres.toSet()).toList();
   final allSeedGenres = seedGenreSets.expand((s) => s).toSet();
-  final scored = <Recommendation>[];
+  final seedDirectors = seedMetas.expand((m) => m.directors).toSet();
+  final seedCast = seedMetas.expand((m) => m.cast).toSet();
+  double avgOverSeeds(double Function(int i) f) {
+    var sum = 0.0;
+    for (var i = 0; i < seedMetas.length; i++) {
+      sum += f(i);
+    }
+    return sum / seedMetas.length;
+  }
+
+  // Criba rápida con lo que ya sabemos de cada candidata (sin argumento todavía).
+  final rough = <(String, Candidate, double)>[];
   pool.forEach((k, c) {
     if (seedKeys.contains(k) || isWatched(c.item) || c.votes < 50) return;
     if (personKeys != null && !personKeys.contains(k)) return;
     if (q.genres.isNotEmpty && !c.genreIds.any(q.genres.contains)) return;
     final l = links[k]!;
-
-    final genre = seedGenreSets.map((g) => genreSimilarity(c.genreIds, g)).reduce((a, b) => a + b) /
-        seedGenreSets.length;
-    final cast = math.min(1.0, l.actors.length / 2);
-    var score = 0.35 * genre +
+    final genre = avgOverSeeds((i) => genreSimilarity(c.genreIds, seedGenreSets[i]));
+    final score = 0.30 * genre +
         0.25 * l.director +
-        0.15 * cast +
-        0.10 * l.collab +
+        0.05 * math.min(1.0, l.actors.length / 2) +
+        0.15 * l.collab +
         0.15 * qualityScore(c.vote, c.votes) +
-        (l.tmdb ? 0.05 : 0);
+        (l.tmdb ? 0.10 : 0); // las "parecidas" de TMDB suelen compartir argumento
+    rough.add((k, c, score));
+  });
+  rough.sort((a, b) => b.$3.compareTo(a.$3));
+
+  // Análisis completo de las 30 mejores: argumento (etiquetas), director, actores reales.
+  final shortlist = rough.take(30).toList();
+  final metas = await Future.wait(shortlist.map((e) => _safe(tmdb.meta(e.$2.item))));
+  final scored = <Recommendation>[];
+  for (var j = 0; j < shortlist.length; j++) {
+    final (k, c, roughScore) = shortlist[j];
+    final l = links[k]!;
+    final m = metas[j];
+    double score;
+    final reasons = <String>[];
+    if (m == null) {
+      score = roughScore * 0.9; // sin datos completos, algo de castigo
+    } else {
+      final genre = avgOverSeeds((i) => genreSimilarity(m.genres, seedGenreSets[i]));
+      final plot = avgOverSeeds((i) => plotSimilarity(m.keywords, seedMetas[i].keywords));
+      final dir = m.directors.any(seedDirectors.contains)
+          ? 1.0
+          : [...m.producers, ...m.writers].any(seedDirectors.contains)
+              ? 0.6
+              : l.director;
+      final sharedCast = m.cast.where(seedCast.contains).length;
+      final cast = math.min(1.0, math.max(sharedCast, l.actors.length) / 2);
+      score = 0.25 * genre +
+          0.20 * plot +
+          0.20 * dir +
+          0.05 * cast +
+          0.15 * l.collab +
+          0.15 * qualityScore(m.vote, m.votes);
+
+      // Temas en común (las etiquetas compartidas con la película de referencia).
+      final seedKw = seedMetas.expand((x) => x.keywords).toSet();
+      final shared = m.keywords.where(seedKw.contains).map((id) => m.keywordNames[id]).whereType<String>().toList();
+      if (plot >= 0.25 && shared.isNotEmpty) {
+        reasons.add(tr('Temas en común: ${shared.take(3).join(', ')}', 'Shared themes: ${shared.take(3).join(', ')}'));
+      }
+    }
     // Con dos películas de referencia, premia las que conectan con las dos.
     if (seeds.length == 2 && l.seeds.length == 2) score *= 1.2;
-
+    for (final r in l.reasons) {
+      if (reasons.length >= 3) break;
+      if (!reasons.contains(r)) reasons.add(r);
+    }
     scored.add(Recommendation(
       c,
-      c.genreIds.where((g) => allSeedGenres.contains(g) || q.genres.contains(g)).toList(),
-      reasons: l.reasons.take(2).toList(),
+      (m?.genres ?? c.genreIds).where((g) => allSeedGenres.contains(g) || q.genres.contains(g)).toList(),
+      reasons: reasons,
       score: score,
     ));
-  });
+  }
   scored.sort((a, b) => b.score.compareTo(a.score));
 
   var ranked = scored;
@@ -364,9 +424,15 @@ class TasteProfile {
     required this.cast,
     required this.crew,
     required this.names,
+    this.keywords = const {},
+    this.keywordNames = const {},
   });
 
   final Map<int, double> genres;
+
+  /// Afinidad con temas del argumento (etiquetas de TMDB).
+  final Map<int, double> keywords;
+  final Map<int, String> keywordNames;
   final Map<int, double> directors;
   final Map<int, double> cast;
   final Map<int, double> crew;
@@ -404,9 +470,10 @@ const double favoriteBoost = 1.5;
 /// [favorites] marca, en el mismo orden que [rated], cuáles son favoritas.
 TasteProfile buildProfile(List<(MovieMeta, double)> rated, {double k = 1.5, List<bool>? favorites}) {
   final mean = rated.isEmpty ? 3.0 : rated.map((r) => r.$2).reduce((a, b) => a + b) / rated.length;
-  final sums = List.generate(4, (_) => <int, double>{});
-  final counts = List.generate(4, (_) => <int, int>{});
+  final sums = List.generate(5, (_) => <int, double>{});
+  final counts = List.generate(5, (_) => <int, int>{});
   final names = <int, String>{};
+  final kwNames = <int, String>{};
 
   void acc(int kind, Iterable<int> ids, double w) {
     for (final id in ids.toSet()) {
@@ -423,7 +490,9 @@ TasteProfile buildProfile(List<(MovieMeta, double)> rated, {double k = 1.5, List
     acc(1, m.directors, w);
     acc(2, m.cast.take(4), w);
     acc(3, [...m.writers, ...m.producers], w);
+    acc(4, m.keywords, w);
     names.addAll(m.names);
+    kwNames.addAll(m.keywordNames);
   }
 
   Map<int, double> finish(int kind) {
@@ -433,7 +502,15 @@ TasteProfile buildProfile(List<(MovieMeta, double)> rated, {double k = 1.5, List
     return raw.map((key, v) => MapEntry(key, v / maxAbs));
   }
 
-  return TasteProfile(genres: finish(0), directors: finish(1), cast: finish(2), crew: finish(3), names: names);
+  return TasteProfile(
+    genres: finish(0),
+    directors: finish(1),
+    cast: finish(2),
+    crew: finish(3),
+    names: names,
+    keywords: finish(4),
+    keywordNames: kwNames,
+  );
 }
 
 /// Nota final de una candidata con sus créditos completos.
@@ -443,7 +520,15 @@ double tasteScore(TasteProfile p, MovieMeta m, {double collabBoost = 0}) {
   final castVals = m.cast.take(4).map((id) => p.cast[id]).whereType<double>();
   final cast = castVals.isEmpty ? 0.0 : (castVals.reduce((a, b) => a + b) / 2).clamp(-1.0, 1.0);
   final crew = math.max(TasteProfile.avgKnown(p.crew, [...m.writers, ...m.producers]), collabBoost);
-  return 0.35 * dir + 0.25 * genre + 0.20 * cast + 0.10 * crew + 0.10 * qualityScore(m.vote, m.votes);
+  // Temas: media de los que conoces, rebajada si conoces pocos (para que uno solo no mande).
+  final knownKw = m.keywords.where(p.keywords.containsKey).length;
+  final plot = TasteProfile.avgKnown(p.keywords, m.keywords) * (knownKw / (knownKw + 2));
+  return 0.25 * genre +
+      0.20 * plot +
+      0.20 * dir +
+      0.05 * cast +
+      0.15 * crew +
+      0.15 * qualityScore(m.vote, m.votes);
 }
 
 Future<RecResult> recommendForMe({
@@ -470,7 +555,7 @@ Future<RecResult> recommendForMe({
     final (item, r) = e;
     final cached = lib.metaOf(item.key);
     MovieMeta? m;
-    if (cached != null) {
+    if (cached != null && MovieMeta.isCurrent(cached)) {
       m = MovieMeta.fromJson(cached);
     } else {
       m = await _safe(tmdb.meta(item.toMediaItem()));
@@ -625,6 +710,15 @@ List<String> _tasteReasons(
     if (a.isNotEmpty) {
       return [tr('Con ${m.names[a.first] ?? ''}, como en «${item.title}»', 'With ${m.names[a.first] ?? ''}, as in “${item.title}”')];
     }
+  }
+  final themes = m.keywords
+      .where((id) => (p.keywords[id] ?? 0) > 0.3)
+      .map((id) => m.keywordNames[id] ?? p.keywordNames[id])
+      .whereType<String>()
+      .take(3)
+      .toList();
+  if (themes.isNotEmpty) {
+    return [tr('Temas que te gustan: ${themes.join(', ')}', 'Themes you like: ${themes.join(', ')}')];
   }
   final g = m.genres.where((id) => (p.genres[id] ?? 0) > 0.3);
   return g.isEmpty ? const [] : [tr('Encaja con tus géneros favoritos', 'Matches your favourite genres')];

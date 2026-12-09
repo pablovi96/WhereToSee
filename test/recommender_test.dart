@@ -55,8 +55,10 @@ MovieMeta _meta({
   List<int> cast = const [],
   double vote = 7.5,
   int votes = 5000,
+  List<int> keywords = const [],
 }) =>
     MovieMeta(
+      keywords: keywords,
       genres: genres,
       directors: directors,
       cast: cast,
@@ -119,6 +121,27 @@ void tasteTests() {
     ];
     final p = buildProfile(rated, favorites: [false, true, false, false, false]);
     expect(p.directors[villeneuve]!, greaterThan(p.directors[nolan]!));
+  });
+
+  test('argumento: etiquetas en común', () {
+    const heist = 10051, revenge = 9748, timeTravel = 4379, space = 3801;
+    expect(plotSimilarity([heist, revenge], [heist, revenge]), 1.0);
+    expect(plotSimilarity([heist, revenge, space], [heist, timeTravel]), greaterThan(0));
+    expect(plotSimilarity([space], [heist]), 0.0);
+  });
+
+  test('aprende los temas que te gustan', () {
+    const heist = 10051, romance = 9840;
+    final p = buildProfile([
+      (_meta(keywords: [heist]), 5.0),
+      (_meta(keywords: [heist]), 4.5),
+      (_meta(keywords: [heist]), 5.0),
+      (_meta(keywords: [romance]), 1.5),
+      (_meta(keywords: [romance]), 2.0),
+    ]);
+    final heistFilm = tasteScore(p, _meta(keywords: [heist]));
+    final romanceFilm = tasteScore(p, _meta(keywords: [romance]));
+    expect(heistFilm, greaterThan(romanceFilm));
   });
 
   test('peso de la nota: por encima de tu media suma, por debajo resta', () {
