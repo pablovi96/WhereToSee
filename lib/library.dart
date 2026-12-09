@@ -114,8 +114,9 @@ class Library extends ChangeNotifier {
   bool isIgnored(MediaItem m) => _ignored.containsKey(keyOf(m));
   List<SavedItem> get ignored => _sorted(_ignored);
 
-  /// Lo que no hay que recomendar: vistas e ignoradas.
-  bool shouldSkip(MediaItem m) => isWatched(m) || isIgnored(m);
+  /// Lo que no hay que recomendar: vistas, ignoradas y (salvo que se pida) pendientes.
+  bool shouldSkip(MediaItem m, {bool includePending = false}) =>
+      isWatched(m) || isIgnored(m) || (!includePending && isPending(m));
 
   /// Vistas con nota (las favoritas sin nota cuentan como 5).
   List<(SavedItem, double)> get ratedItems => [

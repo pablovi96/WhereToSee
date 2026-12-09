@@ -449,6 +449,7 @@ double tasteScore(TasteProfile p, MovieMeta m, {double collabBoost = 0}) {
 Future<RecResult> recommendForMe({
   required String type,
   required bool onlyMine,
+  bool includePending = false,
   required String region,
   required Set<int> myProviders,
   int limit = 10,
@@ -539,7 +540,7 @@ Future<RecResult> recommendForMe({
   final ratedKeys = ratedItems.map((e) => e.$1.key).toSet();
   final candidates = pool.entries
       .where((e) =>
-          !ratedKeys.contains(e.key) && !lib.shouldSkip(e.value.item) && e.value.votes >= 50)
+          !ratedKeys.contains(e.key) && !lib.shouldSkip(e.value.item, includePending: includePending) && e.value.votes >= 50)
       .map((e) => e.value)
       .toList()
     ..sort((a, b) {

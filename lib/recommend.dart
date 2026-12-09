@@ -25,6 +25,7 @@ class _RecommendScreenState extends State<RecommendScreen> {
   Person? _person;
   bool _asDirector = false;
   bool _onlyMine = false;
+  bool _includePending = false;
 
   bool _loading = false;
   String? _error;
@@ -95,12 +96,13 @@ class _RecommendScreenState extends State<RecommendScreen> {
           ? await recommendForMe(
               type: _type,
               onlyMine: _onlyMine,
+              includePending: _includePending,
               region: AppState.instance.home.value,
               myProviders: lib.myProviders,
             )
           : await recommend(
               q,
-              isWatched: lib.shouldSkip,
+              isWatched: (m) => lib.shouldSkip(m, includePending: _includePending),
               region: AppState.instance.home.value,
               myProviders: lib.myProviders,
             );
@@ -266,6 +268,16 @@ class _RecommendScreenState extends State<RecommendScreen> {
               style: TextStyle(color: muted),
             ),
           ),
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            value: _includePending,
+            onChanged: (v) => setState(() => _includePending = v),
+            title: Text(tr('Incluir mis pendientes', 'Include my watchlist')),
+            subtitle: Text(
+              tr('Si está apagado, no te recomienda lo que ya tienes apuntado', 'When off, titles on your watchlist are not recommended'),
+              style: TextStyle(color: muted),
+            ),
+          ),
           const SizedBox(height: 8),
           FilledButton.icon(
             onPressed: !_canRun || _loading ? null : _run,
@@ -308,7 +320,9 @@ class _RecommendScreenState extends State<RecommendScreen> {
       builder: (context, _) {
         final lib = Library.instance;
         final visible = result.items
-            .where((r) => !lib.shouldSkip(r.candidate.item) && !_dismissed.contains(keyOf(r.candidate.item)))
+            .where((r) =>
+                !lib.shouldSkip(r.candidate.item, includePending: _includePending) &&
+                !_dismissed.contains(keyOf(r.candidate.item)))
             .toList();
         if (visible.isEmpty) {
           return MessageView(
@@ -488,7 +502,14 @@ class _TopPick extends StatelessWidget {
                   label: Text(tr('Dónde verla', 'Where to watch')),
                 ),
                 OutlinedButton.icon(
-                  onPressed: () => lib.togglePending(item),
+                  onPressed: () {
+                    final adding = !lib.isPending(item);
+                    lib.togglePending(item);
+                    if (adding) {
+                      _undoSnack(context, tr('«${item.title}» añadida a pendientes', '“${item.title}” added to your watchlist'),
+                          () => lib.togglePending(item));
+                    }
+                  },
                   icon: Icon(lib.isPending(item) ? Icons.bookmark : Icons.bookmark_border),
                   label: Text(tr('Pendiente', 'Watchlist')),
                 ),
