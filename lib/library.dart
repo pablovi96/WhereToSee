@@ -75,6 +75,8 @@ class Library extends ChangeNotifier {
   static const _kProviders = 'lib_my_providers';
   static const _kRatings = 'lib_ratings';
   static const _kMeta = 'lib_meta';
+  static const _kFavorites = 'lib_favorites';
+  static const _kIgnored = 'lib_ignored';
 
   final Map<String, SavedItem> _watched = {};
   final Map<String, SavedItem> _pending = {};
@@ -86,6 +88,12 @@ class Library extends ChangeNotifier {
   /// Créditos de las películas puntuadas (géneros, director, reparto…),
   /// guardados para no volver a pedirlos a TMDB.
   final Map<String, Map<String, dynamic>> _meta = {};
+
+  /// Favoritas: vistas que te encantaron (pesan más que un 5).
+  final Set<String> _favorites = {};
+
+  /// "No me interesa": nunca se recomiendan.
+  final Map<String, SavedItem> _ignored = {};
 
   /// Más recientes primero.
   List<SavedItem> get watched => _sorted(_watched);
@@ -99,12 +107,21 @@ class Library extends ChangeNotifier {
   double? ratingOf(MediaItem m) => _ratings[keyOf(m)];
   double? ratingOfKey(String key) => _ratings[key];
   Map<String, double> get ratings => Map.unmodifiable(_ratings);
-  int get ratedCount => _ratings.length;
+  int get ratedCount => ratedItems.length;
 
-  /// Vistas que tienen nota, con su nota.
+  bool isFavorite(MediaItem m) => _favorites.contains(keyOf(m));
+  bool isFavoriteKey(String key) => _favorites.contains(key);
+  bool isIgnored(MediaItem m) => _ignored.containsKey(keyOf(m));
+  List<SavedItem> get ignored => _sorted(_ignored);
+
+  /// Lo que no hay que recomendar: vistas e ignoradas.
+  bool shouldSkip(MediaItem m) => isWatched(m) || isIgnored(m);
+
+  /// Vistas con nota (las favoritas sin nota cuentan como 5).
   List<(SavedItem, double)> get ratedItems => [
         for (final it in _sorted(_watched))
-          if (_ratings[it.key] != null) (it, _ratings[it.key]!),
+          if (_ratings[it.key] != null || _favorites.contains(it.key))
+            (it, _ratings[it.key] ?? 5.0),
       ];
 
   Map<String, dynamic>? metaOf(String key) => _meta[key];
@@ -131,6 +148,10 @@ class Library extends ChangeNotifier {
           });
         } catch (_) {}
       }
+      _favorites
+        ..clear()
+        ..addAll(prefs.getStringList(_kFavorites) ?? const <String>[]);
+      _readList(prefs.getString(_kIgnored), _ignored);
       final rawMeta = prefs.getString(_kMeta);
       if (rawMeta != null) {
         try {
@@ -163,6 +184,8 @@ class Library extends ChangeNotifier {
       await prefs.setStringList(_kProviders, _myProviders.map((e) => '$e').toList());
       await prefs.setString(_kRatings, jsonEncode(_ratings));
       await prefs.setString(_kMeta, jsonEncode(_meta));
+      await prefs.setStringList(_kFavorites, _favorites.toList());
+      await prefs.setString(_kIgnored, jsonEncode(_ignored.values.map((e) => e.toJson()).toList()));
     } catch (_) {}
   }
 
@@ -174,6 +197,7 @@ class Library extends ChangeNotifier {
       _pending.remove(k);
     } else {
       _ratings.remove(k);
+      _favorites.remove(k);
     }
     return _save();
   }
@@ -185,6 +209,8 @@ class Library extends ChangeNotifier {
       _pending[k] = SavedItem.fromMedia(m);
       _watched.remove(k);
       _ratings.remove(k);
+      _favorites.remove(k);
+      _ignored.remove(k);
     }
     return _save();
   }
@@ -193,6 +219,30 @@ class Library extends ChangeNotifier {
     _watched.remove(item.key);
     _pending.remove(item.key);
     _ratings.remove(item.key);
+    _favorites.remove(item.key);
+    _ignored.remove(item.key);
+    return _save();
+  }
+
+  /// Favorita = vista + te encantó.
+  Future<void> toggleFavorite(MediaItem m) {
+    final k = keyOf(m);
+    if (!_favorites.remove(k)) {
+      _favorites.add(k);
+      _watched.putIfAbsent(k, () => SavedItem.fromMedia(m));
+      _pending.remove(k);
+      _ignored.remove(k);
+    }
+    return _save();
+  }
+
+  /// "No me interesa": sale de pendientes y no se vuelve a recomendar.
+  Future<void> toggleIgnored(MediaItem m) {
+    final k = keyOf(m);
+    if (_ignored.remove(k) == null) {
+      _ignored[k] = SavedItem.fromMedia(m);
+      _pending.remove(k);
+    }
     return _save();
   }
 
@@ -205,6 +255,7 @@ class Library extends ChangeNotifier {
       _ratings[k] = (stars * 2).round().clamp(1, 10) / 2;
       _watched.putIfAbsent(k, () => SavedItem.fromMedia(m));
       _pending.remove(k);
+      _ignored.remove(k);
     }
     return _save();
   }

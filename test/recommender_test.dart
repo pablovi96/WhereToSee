@@ -109,6 +109,18 @@ void tasteTests() {
     expect(p.directors[villeneuve]!, greaterThan(p.directors[nolan]!));
   });
 
+  test('una favorita pesa más que un 5 normal', () {
+    final rated = [
+      (_meta(directors: [nolan]), 5.0),
+      (_meta(directors: [villeneuve]), 5.0),
+      (_meta(directors: [bay]), 2.0),
+      (_meta(directors: [bay]), 2.5),
+      (_meta(directors: [bay]), 3.0),
+    ];
+    final p = buildProfile(rated, favorites: [false, true, false, false, false]);
+    expect(p.directors[villeneuve]!, greaterThan(p.directors[nolan]!));
+  });
+
   test('peso de la nota: por encima de tu media suma, por debajo resta', () {
     expect(ratingWeight(5, 3.5), greaterThan(0));
     expect(ratingWeight(2, 3.5), lessThan(0));

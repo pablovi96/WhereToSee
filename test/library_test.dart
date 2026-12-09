@@ -56,4 +56,26 @@ void main() {
     expect(includedIn(a, 'ES').map((p) => p.id), [8, 541]);
     expect(includedIn(a, 'FR'), isEmpty);
   });
+
+  test('favorita = vista; sin nota cuenta como 5', () async {
+    final lib = Library.instance;
+    final m = _movie(10);
+    await lib.toggleFavorite(m);
+    expect(lib.isWatched(m), isTrue);
+    expect(lib.isFavorite(m), isTrue);
+    expect(lib.ratedItems.single.$2, 5.0);
+    await lib.toggleWatched(m); // quitar de vistas quita favorita
+    expect(lib.isFavorite(m), isFalse);
+  });
+
+  test('no me interesa: sale de pendientes y se salta al recomendar', () async {
+    final lib = Library.instance;
+    final m = _movie(11);
+    await lib.togglePending(m);
+    await lib.toggleIgnored(m);
+    expect(lib.isPending(m), isFalse);
+    expect(lib.shouldSkip(m), isTrue);
+    await lib.toggleIgnored(m);
+    expect(lib.shouldSkip(m), isFalse);
+  });
 }

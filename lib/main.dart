@@ -598,6 +598,29 @@ class _DetailScreenState extends State<DetailScreen> {
                                 icon: const Icon(Icons.bookmark_border),
                                 label: Text(tr('Pendiente', 'Watchlist')),
                               ),
+                        lib.isFavorite(item)
+                            ? FilledButton.icon(
+                                onPressed: () => lib.toggleFavorite(item),
+                                icon: const Icon(Icons.favorite),
+                                label: Text(tr('Favorita', 'Favourite')),
+                              )
+                            : OutlinedButton.icon(
+                                onPressed: () => lib.toggleFavorite(item),
+                                icon: const Icon(Icons.favorite_border),
+                                label: Text(tr('Favorita', 'Favourite')),
+                              ),
+                        if (!seen)
+                          lib.isIgnored(item)
+                              ? FilledButton.tonalIcon(
+                                  onPressed: () => lib.toggleIgnored(item),
+                                  icon: const Icon(Icons.visibility_off),
+                                  label: Text(tr('Ignorada', 'Ignored')),
+                                )
+                              : TextButton.icon(
+                                  onPressed: () => lib.toggleIgnored(item),
+                                  icon: const Icon(Icons.visibility_off_outlined),
+                                  label: Text(tr('No me interesa', 'Not interested')),
+                                ),
                       ],
                     );
                     return Column(

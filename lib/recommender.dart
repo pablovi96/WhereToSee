@@ -396,9 +396,13 @@ class TasteProfile {
 double ratingWeight(double rating, double mean) =>
     0.7 * (rating - mean) / 2 + 0.3 * (rating - 3) / 2;
 
+/// Peso extra de una favorita: siempre clara y positiva, y un 50 % más que su nota.
+const double favoriteBoost = 1.5;
+
 /// Construye el perfil. El suavizado (k) evita que una sola película
 /// convierta a su director en tu favorito absoluto.
-TasteProfile buildProfile(List<(MovieMeta, double)> rated, {double k = 1.5}) {
+/// [favorites] marca, en el mismo orden que [rated], cuáles son favoritas.
+TasteProfile buildProfile(List<(MovieMeta, double)> rated, {double k = 1.5, List<bool>? favorites}) {
   final mean = rated.isEmpty ? 3.0 : rated.map((r) => r.$2).reduce((a, b) => a + b) / rated.length;
   final sums = List.generate(4, (_) => <int, double>{});
   final counts = List.generate(4, (_) => <int, int>{});
@@ -411,8 +415,10 @@ TasteProfile buildProfile(List<(MovieMeta, double)> rated, {double k = 1.5}) {
     }
   }
 
-  for (final (m, r) in rated) {
-    final w = ratingWeight(r, mean);
+  for (var i = 0; i < rated.length; i++) {
+    final (m, r) = rated[i];
+    final fav = favorites != null && i < favorites.length && favorites[i];
+    final w = fav ? math.max(ratingWeight(r, mean), 0.5) * favoriteBoost : ratingWeight(r, mean);
     acc(0, m.genres, w);
     acc(1, m.directors, w);
     acc(2, m.cast.take(4), w);
@@ -471,7 +477,10 @@ Future<RecResult> recommendForMe({
     }
     if (m != null) rated.add((item, m, r));
   }));
-  final profile = buildProfile([for (final (_, m, r) in rated) (m, r)]);
+  final profile = buildProfile(
+    [for (final (_, m, r) in rated) (m, r)],
+    favorites: [for (final (item, _, _) in rated) lib.isFavoriteKey(item.key)],
+  );
 
   // 2) Candidatas.
   final pool = <String, Candidate>{};
@@ -530,7 +539,7 @@ Future<RecResult> recommendForMe({
   final ratedKeys = ratedItems.map((e) => e.$1.key).toSet();
   final candidates = pool.entries
       .where((e) =>
-          !ratedKeys.contains(e.key) && !lib.isWatched(e.value.item) && e.value.votes >= 50)
+          !ratedKeys.contains(e.key) && !lib.shouldSkip(e.value.item) && e.value.votes >= 50)
       .map((e) => e.value)
       .toList()
     ..sort((a, b) {
@@ -553,7 +562,7 @@ Future<RecResult> recommendForMe({
       Recommendation(
         c,
         c.genreIds.where((g) => (profile.genres[g] ?? 0) > 0.15).toList(),
-        reasons: _tasteReasons(profile, m, rated),
+        reasons: _tasteReasons(profile, m, rated, lib.isFavoriteKey),
         score: s,
       ),
       m.directors.isEmpty ? null : m.directors.first,
@@ -588,12 +597,26 @@ Future<RecResult> recommendForMe({
 }
 
 /// "Porque te gustó «X»" (mismo director), "Con A, como en «X»" (actor), o géneros.
-List<String> _tasteReasons(TasteProfile p, MovieMeta m, List<(SavedItem, MovieMeta, double)> rated) {
-  final liked = rated.where((r) => r.$3 >= 3.5).toList()..sort((a, b) => b.$3.compareTo(a.$3));
+List<String> _tasteReasons(
+  TasteProfile p,
+  MovieMeta m,
+  List<(SavedItem, MovieMeta, double)> rated,
+  bool Function(String key) isFavorite,
+) {
+  // Primero las favoritas, luego por nota.
+  double rank((SavedItem, MovieMeta, double) r) => r.$3 + (isFavorite(r.$1.key) ? 1 : 0);
+  final liked = rated.where((r) => r.$3 >= 3.5 || isFavorite(r.$1.key)).toList()
+    ..sort((a, b) => rank(b).compareTo(rank(a)));
   for (final (item, rm, _) in liked) {
     final d = m.directors.where(rm.directors.contains);
     if (d.isNotEmpty) {
-      return [tr('Porque te gustó «${item.title}» (${m.names[d.first] ?? ''})', 'Because you liked “${item.title}” (${m.names[d.first] ?? ''})')];
+      final fav = isFavorite(item.key);
+      final who = m.names[d.first] ?? '';
+      return [
+        fav
+            ? tr('Porque te encantó «${item.title}» ($who)', 'Because you loved “${item.title}” ($who)')
+            : tr('Porque te gustó «${item.title}» ($who)', 'Because you liked “${item.title}” ($who)'),
+      ];
     }
   }
   for (final (item, rm, _) in liked) {

@@ -100,7 +100,7 @@ class _RecommendScreenState extends State<RecommendScreen> {
             )
           : await recommend(
               q,
-              isWatched: lib.isWatched,
+              isWatched: lib.shouldSkip,
               region: AppState.instance.home.value,
               myProviders: lib.myProviders,
             );
@@ -308,7 +308,7 @@ class _RecommendScreenState extends State<RecommendScreen> {
       builder: (context, _) {
         final lib = Library.instance;
         final visible = result.items
-            .where((r) => !lib.isWatched(r.candidate.item) && !_dismissed.contains(keyOf(r.candidate.item)))
+            .where((r) => !lib.shouldSkip(r.candidate.item) && !_dismissed.contains(keyOf(r.candidate.item)))
             .toList();
         if (visible.isEmpty) {
           return MessageView(
@@ -497,6 +497,24 @@ class _TopPick extends StatelessWidget {
                   icon: const Icon(Icons.check_circle_outline),
                   label: Text(tr('Ya la vi', 'Already watched')),
                 ),
+                OutlinedButton.icon(
+                  onPressed: () {
+                    lib.toggleFavorite(item);
+                    _undoSnack(context, tr('«${item.title}» añadida a favoritas', '“${item.title}” added to favourites'),
+                        () => lib.toggleFavorite(item));
+                  },
+                  icon: const Icon(Icons.favorite_border),
+                  label: Text(tr('Favorita', 'Favourite')),
+                ),
+                OutlinedButton.icon(
+                  onPressed: () {
+                    lib.toggleIgnored(item);
+                    _undoSnack(context, tr('No te volveré a recomendar «${item.title}»', 'I won’t recommend “${item.title}” again'),
+                        () => lib.toggleIgnored(item));
+                  },
+                  icon: const Icon(Icons.visibility_off_outlined),
+                  label: Text(tr('No me interesa', 'Not interested')),
+                ),
                 if (onNext != null)
                   TextButton.icon(
                     onPressed: onNext,
@@ -681,4 +699,14 @@ class _TasteInfo extends StatelessWidget {
       ),
     );
   }
+}
+
+void _undoSnack(BuildContext context, String text, VoidCallback undo) {
+  ScaffoldMessenger.of(context)
+    ..hideCurrentSnackBar()
+    ..showSnackBar(SnackBar(
+      duration: const Duration(seconds: 4),
+      content: Text(text),
+      action: SnackBarAction(label: tr('Deshacer', 'Undo'), onPressed: undo),
+    ));
 }

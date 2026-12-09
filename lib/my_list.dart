@@ -33,7 +33,7 @@ class MyListScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return DefaultTabController(
-      length: 2,
+      length: 3,
       initialIndex: initialTab,
       child: Scaffold(
         appBar: AppBar(
@@ -48,9 +48,13 @@ class MyListScreen extends StatelessWidget {
               ),
             ),
           ],
-          bottom: TabBar(tabs: [Tab(text: tr('Pendientes', 'Watchlist')), Tab(text: tr('Vistas', 'Watched'))]),
+          bottom: TabBar(tabs: [
+            Tab(text: tr('Pendientes', 'Watchlist')),
+            Tab(text: tr('Vistas', 'Watched')),
+            Tab(text: tr('Ignoradas', 'Ignored')),
+          ]),
         ),
-        body: const TabBarView(children: [PendingTab(), WatchedTab()]),
+        body: const TabBarView(children: [PendingTab(), WatchedTab(), IgnoredTab()]),
       ),
     );
   }
@@ -290,7 +294,13 @@ class WatchedTab extends StatelessWidget {
     return ListenableBuilder(
       listenable: Library.instance,
       builder: (context, _) {
-        final items = Library.instance.watched;
+        final lib = Library.instance;
+        // Favoritas primero.
+        final items = [
+          ...lib.watched.where((it) => lib.isFavoriteKey(it.key)),
+          ...lib.watched.where((it) => !lib.isFavoriteKey(it.key)),
+        ];
+        final favCount = items.where((it) => lib.isFavoriteKey(it.key)).length;
         if (items.isEmpty) {
           return MessageView(
             icon: Icons.check_circle_outline,
@@ -302,7 +312,8 @@ class WatchedTab extends StatelessWidget {
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
               child: Text(
-                '${items.length} ${items.length == 1 ? tr('vista', 'watched') : tr('vistas', 'watched')}',
+                '${items.length} ${items.length == 1 ? tr('vista', 'watched') : tr('vistas', 'watched')}'
+                '${favCount == 0 ? '' : ' · $favCount ❤️'}',
                 style: TextStyle(color: Theme.of(context).colorScheme.onSurfaceVariant),
               ),
             ),
@@ -318,7 +329,7 @@ class WatchedTab extends StatelessWidget {
                     ),
                   ),
                 ),
-                title: Text(it.title),
+                title: Text('${lib.isFavoriteKey(it.key) ? '❤️ ' : ''}${it.title}'),
                 subtitle: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
@@ -468,6 +479,62 @@ class _MyPlatformsScreenState extends State<MyPlatformsScreen> {
           );
         },
       ),
+    );
+  }
+}
+
+class IgnoredTab extends StatelessWidget {
+  const IgnoredTab({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: Library.instance,
+      builder: (context, _) {
+        final items = Library.instance.ignored;
+        if (items.isEmpty) {
+          return MessageView(
+            icon: Icons.visibility_off_outlined,
+            text: tr('Aquí aparecerán las que marques como «No me interesa». No se te recomendarán.',
+                'Titles you mark as “Not interested” will appear here. They won’t be recommended.'),
+          );
+        }
+        return ListView(
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+              child: Text(
+                tr('No se te recomendarán. Toca «Recuperar» para deshacerlo.',
+                    'They won’t be recommended. Tap “Restore” to undo.'),
+                style: TextStyle(color: Theme.of(context).colorScheme.onSurfaceVariant),
+              ),
+            ),
+            for (final it in items)
+              ListTile(
+                leading: SizedBox(
+                  width: 44,
+                  child: AspectRatio(
+                    aspectRatio: 2 / 3,
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(6),
+                      child: Poster(path: it.posterPath, width: 92),
+                    ),
+                  ),
+                ),
+                title: Text(it.title),
+                subtitle: Text(it.year),
+                onTap: () => Navigator.of(context).push(
+                  MaterialPageRoute<void>(builder: (_) => DetailScreen(item: it.toMediaItem())),
+                ),
+                trailing: TextButton(
+                  onPressed: () => Library.instance.toggleIgnored(it.toMediaItem()),
+                  child: Text(tr('Recuperar', 'Restore')),
+                ),
+              ),
+            const SizedBox(height: 24),
+          ],
+        );
+      },
     );
   }
 }
