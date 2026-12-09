@@ -4,11 +4,15 @@ const Color starColor = Color(0xFFF5C518);
 
 /// 5 estrellas con medias. Se toca o se desliza para puntuar.
 class StarRating extends StatelessWidget {
-  const StarRating({super.key, required this.value, this.onChanged, this.size = 32});
+  const StarRating({super.key, required this.value, this.onChanged, this.size = 32, this.allowDrag = true});
 
   final double? value;
   final ValueChanged<double>? onChanged;
   final double size;
+
+  /// Con false solo se puntúa al levantar el dedo (sin deslizar): útil cuando
+  /// puntuar hace desaparecer la tarjeta y no queremos puntuar la siguiente.
+  final bool allowDrag;
 
   double _fromDx(double dx) {
     final v = ((dx / size) * 2).ceil() / 2;
@@ -35,8 +39,9 @@ class StarRating extends StatelessWidget {
     if (cb == null) return row;
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
-      onTapDown: (d) => cb(_fromDx(d.localPosition.dx)),
-      onHorizontalDragUpdate: (d) => cb(_fromDx(d.localPosition.dx)),
+      onTapDown: allowDrag ? (d) => cb(_fromDx(d.localPosition.dx)) : null,
+      onTapUp: allowDrag ? null : (d) => cb(_fromDx(d.localPosition.dx)),
+      onHorizontalDragUpdate: allowDrag ? (d) => cb(_fromDx(d.localPosition.dx)) : null,
       child: row,
     );
   }

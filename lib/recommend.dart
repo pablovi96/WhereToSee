@@ -5,6 +5,7 @@ import 'library.dart';
 import 'main.dart';
 import 'my_list.dart';
 import 'recommender.dart';
+import 'stars.dart';
 import 'tmdb.dart';
 
 class RecommendScreen extends StatefulWidget {
@@ -503,6 +504,23 @@ class _TopPick extends StatelessWidget {
                     label: Text(tr('Otra', 'Another')),
                   ),
               ],
+            ),
+            const SizedBox(height: 12),
+            Text(
+              tr('¿Ya la has visto? Puntúala:', 'Already watched it? Rate it:'),
+              style: TextStyle(color: muted, fontSize: 12),
+            ),
+            StarRating(
+              key: ValueKey('rate-${keyOf(item)}'),
+              value: lib.ratingOf(item),
+              allowDrag: false,
+              onChanged: (v) {
+                lib.rate(item, v);
+                ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+                  duration: const Duration(seconds: 2),
+                  content: Text(tr('«${item.title}»: ${formatStars(v)} ★ guardado', '“${item.title}”: ${formatStars(v)} ★ saved')),
+                ));
+              },
             ),
           ],
         ),
