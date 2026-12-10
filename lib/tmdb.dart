@@ -543,3 +543,16 @@ extension TmdbCredits on Tmdb {
     return out;
   }
 }
+
+extension TmdbTrending on Tmdb {
+  /// Lo más visto de la semana (películas y series).
+  Future<List<MediaItem>> trending() async {
+    final data = await _get('/trending/all/week', {'language': tmdbLanguage}) as Map<String, dynamic>;
+    return (data['results'] as List)
+        .cast<Map<String, dynamic>>()
+        .where((r) => r['media_type'] == 'movie' || r['media_type'] == 'tv')
+        .where((r) => r['adult'] != true)
+        .map(MediaItem.fromJson)
+        .toList();
+  }
+}

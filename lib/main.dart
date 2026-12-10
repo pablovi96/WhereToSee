@@ -2,10 +2,9 @@ import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import 'home.dart';
 import 'l10n.dart';
 import 'library.dart';
-import 'my_list.dart';
-import 'recommend.dart';
 import 'stars.dart';
 import 'open_in.dart';
 import 'tmdb.dart';
@@ -110,7 +109,7 @@ class DondeVerApp extends StatelessWidget {
         useMaterial3: true,
         scaffoldBackgroundColor: const Color(0xFF0F1115),
       ),
-      home: const SearchScreen(),
+      home: const HomeShell(),
     );
   }
 }
@@ -166,20 +165,6 @@ class _SearchScreenState extends State<SearchScreen> {
       appBar: AppBar(
         title: const Text('Where to See'),
         actions: [
-          IconButton(
-            tooltip: tr('Recomiéndame', 'Recommend me'),
-            icon: const Icon(Icons.auto_awesome),
-            onPressed: () => Navigator.of(context).push(
-              MaterialPageRoute<void>(builder: (_) => const RecommendScreen()),
-            ),
-          ),
-          IconButton(
-            tooltip: tr('Mis pelis', 'My movies'),
-            icon: const Icon(Icons.bookmarks_outlined),
-            onPressed: () => Navigator.of(context).push(
-              MaterialPageRoute<void>(builder: (_) => const MyListScreen()),
-            ),
-          ),
           const HomeCountryButton(),
           IconButton(
             tooltip: tr('Acerca de', 'About'),
