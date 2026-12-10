@@ -188,6 +188,7 @@ Future<RecResult> recommend(
 /// Cómo se ha llegado a una candidata desde las películas de referencia.
 class _Links {
   double director = 0; // 1 = mismo director; 0,6 = lo produjo o lo escribió
+  double writer = 0; // 1 = mismo guionista; 0,6 = el guionista la dirigió o produjo
   final Set<int> actors = {};
   double collab = 0; // fuerza del colaborador (0..1)
   bool tmdb = false;
@@ -277,6 +278,27 @@ Future<RecResult> _recommendSimilar(
       }));
     }
 
+    // Guionistas: lo que han escrito (1) o dirigido/producido (0,6).
+    for (final w in m.writers.take(2)) {
+      final wName = m.names[w] ?? '';
+      jobs.add(_safe(tmdb.personWork(w, type)).then((work) {
+        for (final x in work ?? const <WorkCredit>[]) {
+          final v = x.roles.contains('writer')
+              ? 1.0
+              : (x.roles.contains('director') || x.roles.contains('producer'))
+                  ? 0.6
+                  : 0.0;
+          if (v == 0) continue;
+          link(x.candidate, i, (l) {
+            l.writer = math.max(l.writer, v);
+            l.reason(v == 1
+                ? tr('Mismo guionista: $wName', 'Same screenwriter: $wName')
+                : tr('Dirigida o producida por $wName (guionista)', 'Directed or produced by $wName (screenwriter)'));
+          });
+        }
+      }));
+    }
+
     // Actores principales.
     for (final a in m.cast.take(3)) {
       final aName = m.names[a] ?? '';
@@ -327,6 +349,7 @@ Future<RecResult> _recommendSimilar(
   final allSeedGenres = seedGenreSets.expand((s) => s).toSet();
   final seedDirectors = seedMetas.expand((m) => m.directors).toSet();
   final seedCast = seedMetas.expand((m) => m.cast).toSet();
+  final seedWriters = seedMetas.expand((m) => m.writers).toSet();
   double avgOverSeeds(double Function(int i) f) {
     var sum = 0.0;
     for (var i = 0; i < seedMetas.length; i++) {
@@ -345,6 +368,7 @@ Future<RecResult> _recommendSimilar(
     final genre = avgOverSeeds((i) => genreSimilarity(c.genreIds, seedGenreSets[i]));
     final score = 0.30 * genre +
         0.25 * l.director +
+        0.20 * l.writer +
         0.05 * math.min(1.0, l.actors.length / 2) +
         0.15 * l.collab +
         0.15 * qualityScore(c.vote, c.votes) +
@@ -373,11 +397,17 @@ Future<RecResult> _recommendSimilar(
           : [...m.producers, ...m.writers].any(seedDirectors.contains)
               ? 0.6
               : l.director;
+      final writer = m.writers.any(seedWriters.contains)
+          ? 1.0
+          : [...m.directors, ...m.producers].any(seedWriters.contains)
+              ? 0.6
+              : l.writer;
       final sharedCast = m.cast.where(seedCast.contains).length;
       final cast = math.min(1.0, math.max(sharedCast, l.actors.length) / 2);
       score = 0.25 * genre +
           0.20 * plot +
           0.20 * dir +
+          0.20 * writer +
           0.05 * cast +
           0.15 * l.collab +
           0.15 * qualityScore(m.vote, m.votes);
@@ -424,11 +454,15 @@ class TasteProfile {
     required this.cast,
     required this.crew,
     required this.names,
+    this.writers = const {},
     this.keywords = const {},
     this.keywordNames = const {},
   });
 
   final Map<int, double> genres;
+
+  /// Afinidad con guionistas.
+  final Map<int, double> writers;
 
   /// Afinidad con temas del argumento (etiquetas de TMDB).
   final Map<int, double> keywords;
@@ -470,8 +504,8 @@ const double favoriteBoost = 1.5;
 /// [favorites] marca, en el mismo orden que [rated], cuáles son favoritas.
 TasteProfile buildProfile(List<(MovieMeta, double)> rated, {double k = 1.5, List<bool>? favorites}) {
   final mean = rated.isEmpty ? 3.0 : rated.map((r) => r.$2).reduce((a, b) => a + b) / rated.length;
-  final sums = List.generate(5, (_) => <int, double>{});
-  final counts = List.generate(5, (_) => <int, int>{});
+  final sums = List.generate(6, (_) => <int, double>{});
+  final counts = List.generate(6, (_) => <int, int>{});
   final names = <int, String>{};
   final kwNames = <int, String>{};
 
@@ -489,8 +523,9 @@ TasteProfile buildProfile(List<(MovieMeta, double)> rated, {double k = 1.5, List
     acc(0, m.genres, w);
     acc(1, m.directors, w);
     acc(2, m.cast.take(4), w);
-    acc(3, [...m.writers, ...m.producers], w);
+    acc(3, m.producers, w);
     acc(4, m.keywords, w);
+    acc(5, m.writers, w);
     names.addAll(m.names);
     kwNames.addAll(m.keywordNames);
   }
@@ -510,6 +545,7 @@ TasteProfile buildProfile(List<(MovieMeta, double)> rated, {double k = 1.5, List
     names: names,
     keywords: finish(4),
     keywordNames: kwNames,
+    writers: finish(5),
   );
 }
 
@@ -519,13 +555,15 @@ double tasteScore(TasteProfile p, MovieMeta m, {double collabBoost = 0}) {
   final genre = TasteProfile.avgKnown(p.genres, m.genres);
   final castVals = m.cast.take(4).map((id) => p.cast[id]).whereType<double>();
   final cast = castVals.isEmpty ? 0.0 : (castVals.reduce((a, b) => a + b) / 2).clamp(-1.0, 1.0);
-  final crew = math.max(TasteProfile.avgKnown(p.crew, [...m.writers, ...m.producers]), collabBoost);
+  final crew = math.max(TasteProfile.avgKnown(p.crew, m.producers), collabBoost);
+  final writer = TasteProfile.avgKnown(p.writers, m.writers);
   // Temas: media de los que conoces, rebajada si conoces pocos (para que uno solo no mande).
   final knownKw = m.keywords.where(p.keywords.containsKey).length;
   final plot = TasteProfile.avgKnown(p.keywords, m.keywords) * (knownKw / (knownKw + 2));
   return 0.25 * genre +
       0.20 * plot +
       0.20 * dir +
+      0.20 * writer +
       0.05 * cast +
       0.15 * crew +
       0.15 * qualityScore(m.vote, m.votes);
@@ -580,6 +618,7 @@ Future<RecResult> recommendForMe({
   final onlyMineOk = onlyMine && myProviders.isNotEmpty;
   final topDirectors = profile.top(profile.directors, 3);
   final topActors = profile.top(profile.cast, 3);
+  final topWriters = profile.top(profile.writers, 2);
   final topGenres = profile.top(profile.genres, 3);
   final favourites = rated.where((r) => r.$1.mediaType == type && r.$3 >= 4).toList()
     ..sort((a, b) => b.$3.compareTo(a.$3));
@@ -589,6 +628,10 @@ Future<RecResult> recommendForMe({
       _safe(tmdb.personWork(d, type)).then((w) => add((w ?? const <WorkCredit>[])
           .where((x) => x.roles.any((r) => r != 'cast'))
           .map((x) => x.candidate))),
+    for (final w in topWriters)
+      _safe(tmdb.personWork(w, type)).then((x) => add((x ?? const <WorkCredit>[])
+          .where((c) => c.roles.contains('writer') || c.roles.contains('director'))
+          .map((c) => c.candidate))),
     for (final a in topActors)
       _safe(tmdb.personWork(a, type)).then((w) =>
           add((w ?? const <WorkCredit>[]).where((x) => x.roles.contains('cast')).map((x) => x.candidate))),
@@ -703,6 +746,13 @@ List<String> _tasteReasons(
             ? tr('Porque te encantó «${item.title}» ($who)', 'Because you loved “${item.title}” ($who)')
             : tr('Porque te gustó «${item.title}» ($who)', 'Because you liked “${item.title}” ($who)'),
       ];
+    }
+  }
+  for (final (item, rm, _) in liked) {
+    final w = m.writers.where(rm.writers.contains);
+    if (w.isNotEmpty) {
+      final who = m.names[w.first] ?? '';
+      return [tr('Del guionista de «${item.title}» ($who)', 'From the writer of “${item.title}” ($who)')];
     }
   }
   for (final (item, rm, _) in liked) {

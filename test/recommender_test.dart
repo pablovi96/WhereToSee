@@ -56,13 +56,14 @@ MovieMeta _meta({
   double vote = 7.5,
   int votes = 5000,
   List<int> keywords = const [],
+  List<int> writers = const [],
 }) =>
     MovieMeta(
       keywords: keywords,
       genres: genres,
       directors: directors,
       cast: cast,
-      writers: const [],
+      writers: writers,
       producers: const [],
       names: const {},
       vote: vote,
@@ -142,6 +143,19 @@ void tasteTests() {
     final heistFilm = tasteScore(p, _meta(keywords: [heist]));
     final romanceFilm = tasteScore(p, _meta(keywords: [romance]));
     expect(heistFilm, greaterThan(romanceFilm));
+  });
+
+  test('guionistas: los que te gustan cuentan como el director', () {
+    const sorkin = 2117, hack = 999;
+    final p = buildProfile([
+      (_meta(writers: [sorkin]), 5.0),
+      (_meta(writers: [sorkin]), 4.5),
+      (_meta(writers: [sorkin]), 5.0),
+      (_meta(writers: [hack]), 1.5),
+      (_meta(writers: [hack]), 2.0),
+    ]);
+    expect(p.writers[sorkin]!, greaterThan(0.5));
+    expect(tasteScore(p, _meta(writers: [sorkin])), greaterThan(tasteScore(p, _meta(writers: [hack]))));
   });
 
   test('peso de la nota: por encima de tu media suma, por debajo resta', () {
