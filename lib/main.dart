@@ -5,6 +5,7 @@ import 'package:url_launcher/url_launcher.dart';
 import 'home.dart';
 import 'l10n.dart';
 import 'library.dart';
+import 'notifications.dart';
 import 'stars.dart';
 import 'open_in.dart';
 import 'tmdb.dart';
@@ -12,7 +13,10 @@ import 'tmdb.dart';
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
   AppState.instance.init();
-  Library.instance.load();
+  Library.instance.load().then((_) => Notifier.instance.init());
+  onOpenFromNotification = (item) => navigatorKey.currentState?.push(
+        MaterialPageRoute<void>(builder: (_) => DetailScreen(item: item)),
+      );
   runApp(const DondeVerApp());
 }
 
@@ -102,6 +106,7 @@ class DondeVerApp extends StatelessWidget {
       brightness: Brightness.dark,
     );
     return MaterialApp(
+      navigatorKey: navigatorKey,
       title: 'Where to See',
       debugShowCheckedModeBanner: false,
       theme: ThemeData(
@@ -679,6 +684,7 @@ class _DetailScreenState extends State<DetailScreen> {
 
     final children = <Widget>[
       header,
+      Synopsis(item: item),
       SizedBox(
         height: 48,
         child: ListView(
@@ -903,6 +909,8 @@ class AboutScreen extends StatelessWidget {
             child: const Text('themoviedb.org'),
           ),
           const SizedBox(height: 16),
+          const NotificationsToggle(),
+          const SizedBox(height: 16),
           Text(tr('Privacidad', 'Privacy'), style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600)),
           const SizedBox(height: 8),
           Text(tr('La app no tiene cuentas ni recoge datos personales. Lo que buscas se envía a TMDB '
@@ -911,6 +919,109 @@ class AboutScreen extends StatelessWidget {
               'to get results. Your country, lists and platforms are stored only on this phone.')),
         ],
       ),
+    );
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Sinopsis breve (4 líneas, "Leer más" para verla entera)
+// ---------------------------------------------------------------------------
+
+class Synopsis extends StatefulWidget {
+  const Synopsis({super.key, required this.item});
+  final MediaItem item;
+
+  @override
+  State<Synopsis> createState() => _SynopsisState();
+}
+
+class _SynopsisState extends State<Synopsis> {
+  late final Future<String> _text = Tmdb.instance.overview(widget.item);
+  bool _expanded = false;
+
+  @override
+  Widget build(BuildContext context) {
+    return FutureBuilder<String>(
+      future: _text,
+      builder: (context, snap) {
+        final text = snap.data ?? '';
+        if (text.isEmpty) return const SizedBox.shrink();
+        final style = Theme.of(context).textTheme.bodyMedium;
+        return Padding(
+          padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+          child: LayoutBuilder(builder: (context, constraints) {
+            // ¿Cabe en 4 líneas? Si no, ofrecemos "Leer más".
+            final painter = TextPainter(
+              text: TextSpan(text: text, style: style),
+              maxLines: 4,
+              textDirection: TextDirection.ltr,
+            )..layout(maxWidth: constraints.maxWidth);
+            final overflows = painter.didExceedMaxLines;
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  text,
+                  style: style,
+                  maxLines: _expanded ? null : 4,
+                  overflow: _expanded ? TextOverflow.visible : TextOverflow.ellipsis,
+                ),
+                if (overflows)
+                  GestureDetector(
+                    onTap: () => setState(() => _expanded = !_expanded),
+                    child: Padding(
+                      padding: const EdgeInsets.only(top: 4),
+                      child: Text(
+                        _expanded ? tr('Leer menos', 'Show less') : tr('Leer más', 'Read more'),
+                        style: TextStyle(color: Theme.of(context).colorScheme.primary, fontWeight: FontWeight.w600),
+                      ),
+                    ),
+                  ),
+              ],
+            );
+          }),
+        );
+      },
+    );
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Interruptor de avisos (en "Acerca de")
+// ---------------------------------------------------------------------------
+
+class NotificationsToggle extends StatefulWidget {
+  const NotificationsToggle({super.key});
+
+  @override
+  State<NotificationsToggle> createState() => _NotificationsToggleState();
+}
+
+class _NotificationsToggleState extends State<NotificationsToggle> {
+  bool? _on;
+
+  @override
+  void initState() {
+    super.initState();
+    Notifier.instance.isEnabled().then((v) {
+      if (mounted) setState(() => _on = v);
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return SwitchListTile(
+      contentPadding: EdgeInsets.zero,
+      value: _on ?? true,
+      onChanged: _on == null
+          ? null
+          : (v) {
+              setState(() => _on = v);
+              Notifier.instance.setEnabled(v);
+            },
+      title: Text(tr('Avisos de pendientes', 'Watchlist alerts')),
+      subtitle: Text(tr('Te aviso cuando una de tus pendientes llegue a tus plataformas',
+          'Get notified when a watchlist title arrives on your platforms')),
     );
   }
 }

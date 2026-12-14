@@ -556,3 +556,19 @@ extension TmdbTrending on Tmdb {
         .toList();
   }
 }
+
+final Map<String, Future<String>> _overviewCache = {};
+
+extension TmdbOverview on Tmdb {
+  /// Sinopsis breve. Si no la hay en español, se usa la inglesa.
+  Future<String> overview(MediaItem m) => _cached(_overviewCache, '${m.mediaType}:${m.id}', () async {
+        Future<String> fetch(String lang) async {
+          final d = await _get('/${m.mediaType}/${m.id}', {'language': lang}) as Map<String, dynamic>;
+          return ((d['overview'] ?? '') as String).trim();
+        }
+
+        var text = await fetch(tmdbLanguage);
+        if (text.isEmpty && tmdbLanguage != 'en-US') text = await fetch('en-US');
+        return text;
+      });
+}

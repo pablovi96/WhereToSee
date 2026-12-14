@@ -1,7 +1,7 @@
 name: wheretosee
 description: Busca en qué plataformas y países está disponible una película o serie.
 publish_to: 'none'
-version: 1.2.0+1
+version: 1.4.0+1
 
 environment:
   sdk: ^3.5.0
@@ -12,6 +12,8 @@ dependencies:
   http: ^1.2.2
   shared_preferences: ^2.3.2
   url_launcher: ^6.3.1
+  workmanager: ^0.10.10
+  flutter_local_notifications: ^19.5.0
 
 dev_dependencies:
   flutter_test:

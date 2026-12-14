@@ -92,6 +92,12 @@ if kts.exists():
                        'signingConfigs.getByName("release") else signingConfigs.getByName("debug")', g, count=1)
         if n != 1:
             fail("no encuentro la firma debug en build.gradle.kts")
+    # Las notificaciones necesitan "desugaring" de Java.
+    if "isCoreLibraryDesugaringEnabled" not in g:
+        g, n = re.subn(r"compileOptions \{", "compileOptions {\n        isCoreLibraryDesugaringEnabled = true", g, count=1)
+        if n != 1:
+            fail("no encuentro 'compileOptions {' en build.gradle.kts")
+        g += '\ndependencies {\n    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")\n}\n'
     kts.write_text(g, encoding="utf-8")
     print("build.gradle.kts ajustado")
 elif groovy.exists():
@@ -123,6 +129,11 @@ elif groovy.exists():
                        g, count=1)
         if n != 1:
             fail("no encuentro la firma debug en build.gradle")
+    if "coreLibraryDesugaringEnabled" not in g:
+        g, n = re.subn(r"compileOptions \{", "compileOptions {\n        coreLibraryDesugaringEnabled true", g, count=1)
+        if n != 1:
+            fail("no encuentro 'compileOptions {' en build.gradle")
+        g += "\ndependencies {\n    coreLibraryDesugaring 'com.android.tools:desugar_jdk_libs:2.1.4'\n}\n"
     groovy.write_text(g, encoding="utf-8")
     print("build.gradle ajustado")
 else:
