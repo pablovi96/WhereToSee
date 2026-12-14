@@ -928,8 +928,9 @@ class AboutScreen extends StatelessWidget {
 // ---------------------------------------------------------------------------
 
 class Synopsis extends StatefulWidget {
-  const Synopsis({super.key, required this.item});
+  const Synopsis({super.key, required this.item, this.padding = const EdgeInsets.fromLTRB(16, 4, 16, 8)});
   final MediaItem item;
+  final EdgeInsets padding;
 
   @override
   State<Synopsis> createState() => _SynopsisState();
@@ -948,7 +949,7 @@ class _SynopsisState extends State<Synopsis> {
         if (text.isEmpty) return const SizedBox.shrink();
         final style = Theme.of(context).textTheme.bodyMedium;
         return Padding(
-          padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+          padding: widget.padding,
           child: LayoutBuilder(builder: (context, constraints) {
             // ¿Cabe en 4 líneas? Si no, ofrecemos "Leer más".
             final painter = TextPainter(

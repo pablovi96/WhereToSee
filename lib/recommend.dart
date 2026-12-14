@@ -454,7 +454,13 @@ class _TopPick extends StatelessWidget {
           children: [
             Text(tr('Te recomiendo', 'I recommend'), style: TextStyle(color: theme.colorScheme.primary, fontWeight: FontWeight.w700)),
             const SizedBox(height: 10),
-            Row(
+            // Tocar el póster o el título abre la ficha completa.
+            InkWell(
+              borderRadius: BorderRadius.circular(8),
+              onTap: () => Navigator.of(context).push(
+                MaterialPageRoute<void>(builder: (_) => DetailScreen(item: item)),
+              ),
+              child: Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 SizedBox(
@@ -484,11 +490,19 @@ class _TopPick extends StatelessWidget {
                           padding: const EdgeInsets.only(top: 4),
                           child: Text(tr('🔖 Ya está en tus pendientes', '🔖 Already on your watchlist'), style: TextStyle(color: muted, fontSize: 12)),
                         ),
+                      Padding(
+                        padding: const EdgeInsets.only(top: 6),
+                        child: Text(tr('Toca para ver la ficha ›', 'Tap to open ›'),
+                            style: TextStyle(color: theme.colorScheme.primary, fontSize: 12)),
+                      ),
                     ],
                   ),
                 ),
               ],
             ),
+            ),
+            // Sinopsis breve dentro de la propia tarjeta.
+            Synopsis(key: ValueKey('syn-${keyOf(item)}'), item: item, padding: const EdgeInsets.only(top: 10)),
             const SizedBox(height: 12),
             Wrap(
               spacing: 8,
