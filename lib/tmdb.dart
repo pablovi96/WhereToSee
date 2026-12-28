@@ -307,7 +307,11 @@ class MovieMeta {
     required this.votes,
     this.keywords = const [],
     this.keywordNames = const {},
+    this.runtime,
   });
+
+  /// Duración en minutos (en series, la de un episodio). null si TMDB no la tiene.
+  final int? runtime;
 
   final List<int> genres;
 
@@ -333,6 +337,7 @@ class MovieMeta {
         'vc': votes,
         'k': keywords,
         'kn': {for (final e in keywordNames.entries) '${e.key}': e.value},
+        if (runtime != null) 'rt': runtime,
       };
 
   factory MovieMeta.fromJson(Map<String, dynamic> j) {
@@ -358,6 +363,7 @@ class MovieMeta {
       votes: ((j['vc'] ?? 0) as num).toInt(),
       keywords: ints(j['k']),
       keywordNames: names(j['kn']),
+      runtime: j['rt'] is int ? j['rt'] as int : null,
     );
   }
 
@@ -452,6 +458,7 @@ extension TmdbCredits on Tmdb {
           votes: ((d['vote_count'] ?? 0) as num).toInt(),
           keywords: kwNames.keys.toList(),
           keywordNames: kwNames,
+          runtime: _runtimeOf(d),
         );
       });
 
@@ -570,5 +577,30 @@ extension TmdbOverview on Tmdb {
         var text = await fetch(tmdbLanguage);
         if (text.isEmpty && tmdbLanguage != 'en-US') text = await fetch('en-US');
         return text;
+      });
+}
+
+/// Duración: en películas 'runtime'; en series, la de un episodio.
+int? _runtimeOf(Map<String, dynamic> d) {
+  final r = d['runtime'];
+  if (r is int && r > 0) return r;
+  final ep = d['episode_run_time'];
+  if (ep is List && ep.isNotEmpty && ep.first is int && (ep.first as int) > 0) return ep.first as int;
+  final last = d['last_episode_to_air'];
+  if (last is Map && last['runtime'] is int && (last['runtime'] as int) > 0) return last['runtime'] as int;
+  return null;
+}
+
+final Map<String, Future<int?>> _keywordIdCache = {};
+
+extension TmdbKeywords on Tmdb {
+  /// Id de una etiqueta de TMDB a partir de su nombre en inglés ("superhero", "time travel"…).
+  Future<int?> keywordId(String name) => _cached(_keywordIdCache, name, () async {
+        final d = await _get('/search/keyword', {'query': name}) as Map<String, dynamic>;
+        final results = ((d['results'] as List?) ?? const []).cast<Map<String, dynamic>>();
+        for (final r in results) {
+          if ((r['name'] as String? ?? '').toLowerCase() == name.toLowerCase()) return r['id'] as int?;
+        }
+        return results.isEmpty ? null : results.first['id'] as int?;
       });
 }

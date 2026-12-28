@@ -158,6 +158,18 @@ void tasteTests() {
     expect(tasteScore(p, _meta(writers: [sorkin])), greaterThan(tasteScore(p, _meta(writers: [hack]))));
   });
 
+  test('filtro de duración', () {
+    expect(RuntimeFilter.any.fits(null), isTrue);
+    expect(RuntimeFilter.upTo100.fits(95), isTrue);
+    expect(RuntimeFilter.upTo100.fits(101), isFalse);
+    expect(RuntimeFilter.upTo150.fits(150), isTrue);
+    expect(RuntimeFilter.over150.fits(150), isFalse);
+    expect(RuntimeFilter.over150.fits(175), isTrue);
+    expect(RuntimeFilter.upTo120.fits(null), isFalse); // sin duración conocida no pasa
+    expect(RuntimeFilter.upTo120.params, {'with_runtime.lte': '120'});
+    expect(RuntimeFilter.over150.params, {'with_runtime.gte': '151'});
+  });
+
   test('peso de la nota: por encima de tu media suma, por debajo resta', () {
     expect(ratingWeight(5, 3.5), greaterThan(0));
     expect(ratingWeight(2, 3.5), lessThan(0));

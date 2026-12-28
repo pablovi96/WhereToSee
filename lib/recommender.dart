@@ -5,6 +5,78 @@ import 'library.dart';
 import 'my_list.dart';
 import 'tmdb.dart';
 
+/// Temas: etiquetas de TMDB que funcionan como géneros más concretos.
+/// [query] es el nombre de la etiqueta en TMDB (en inglés); su id se busca al usarla.
+class RecTheme {
+  const RecTheme(this.es, this.en, this.query);
+  final String es;
+  final String en;
+  final String query;
+  String get label => tr(es, en);
+}
+
+const List<RecTheme> recThemes = [
+  RecTheme('Superhéroes', 'Superheroes', 'superhero'),
+  RecTheme('Basada en hechos reales', 'Based on a true story', 'based on true story'),
+  RecTheme('Biográfica', 'Biopic', 'biography'),
+  RecTheme('Viajes en el tiempo', 'Time travel', 'time travel'),
+  RecTheme('Distopía', 'Dystopia', 'dystopia'),
+  RecTheme('Postapocalíptica', 'Post-apocalyptic', 'post-apocalyptic future'),
+  RecTheme('Espacio', 'Space', 'space'),
+  RecTheme('Cyberpunk', 'Cyberpunk', 'cyberpunk'),
+  RecTheme('Atracos', 'Heists', 'heist'),
+  RecTheme('Mafia', 'Mafia', 'mafia'),
+  RecTheme('Espías', 'Spies', 'spy'),
+  RecTheme('Asesinos en serie', 'Serial killers', 'serial killer'),
+  RecTheme('Venganza', 'Revenge', 'revenge'),
+  RecTheme('Juicios', 'Courtroom', 'courtroom'),
+  RecTheme('Thriller psicológico', 'Psychological thriller', 'psychological thriller'),
+  RecTheme('Zombis', 'Zombies', 'zombie'),
+  RecTheme('Vampiros', 'Vampires', 'vampire'),
+  RecTheme('Supervivencia', 'Survival', 'survival'),
+  RecTheme('Artes marciales', 'Martial arts', 'martial arts'),
+  RecTheme('Deportes', 'Sports', 'sports'),
+  RecTheme('Adolescencia', 'Coming of age', 'coming of age'),
+  RecTheme('Road movie', 'Road movie', 'road trip'),
+  RecTheme('Navidad', 'Christmas', 'christmas'),
+  RecTheme('Anime', 'Anime', 'anime'),
+];
+
+/// Filtro de duración (en series, la de un episodio).
+enum RuntimeFilter { any, upTo100, upTo120, upTo150, over150 }
+
+extension RuntimeFilterX on RuntimeFilter {
+  int? get max => switch (this) {
+        RuntimeFilter.upTo100 => 100,
+        RuntimeFilter.upTo120 => 120,
+        RuntimeFilter.upTo150 => 150,
+        _ => null,
+      };
+  int? get min => this == RuntimeFilter.over150 ? 151 : null;
+
+  String get label => switch (this) {
+        RuntimeFilter.any => tr('Cualquiera', 'Any'),
+        RuntimeFilter.upTo100 => tr('≤ 100 min', '≤ 100 min'),
+        RuntimeFilter.upTo120 => tr('≤ 120 min', '≤ 120 min'),
+        RuntimeFilter.upTo150 => tr('≤ 150 min', '≤ 150 min'),
+        RuntimeFilter.over150 => tr('Más de 150 min', 'Over 150 min'),
+      };
+
+  /// ¿Cumple la duración? Si el filtro está activo y no se sabe la duración, no.
+  bool fits(int? minutes) {
+    if (this == RuntimeFilter.any) return true;
+    if (minutes == null || minutes <= 0) return false;
+    final hi = max, lo = min;
+    return (hi == null || minutes <= hi) && (lo == null || minutes >= lo);
+  }
+
+  /// Parámetros para las búsquedas de TMDB.
+  Map<String, String> get params => {
+        if (max != null) 'with_runtime.lte': '$max',
+        if (min != null) 'with_runtime.gte': '$min',
+      };
+}
+
 /// Lo que el usuario pide en "Por criterios". Todo se puede combinar.
 class RecQuery {
   RecQuery({
@@ -14,16 +86,24 @@ class RecQuery {
     this.person,
     this.asDirector = false,
     this.onlyMine = false,
+    this.keywords = const {},
+    this.runtime = RuntimeFilter.any,
   });
 
   final String type; // 'movie' | 'tv'
   final Set<int> genres;
+
+  /// Ids de las etiquetas de los temas elegidos (basta con que tenga uno).
+  final Set<int> keywords;
+  final RuntimeFilter runtime;
+
+  bool get hasMetaFilters => keywords.isNotEmpty || runtime != RuntimeFilter.any;
   final List<MediaItem> similars; // 0, 1 o 2 títulos de referencia
   final Person? person;
   final bool asDirector;
   final bool onlyMine;
 
-  bool get isEmpty => genres.isEmpty && similars.isEmpty && person == null;
+  bool get isEmpty => genres.isEmpty && similars.isEmpty && person == null && keywords.isEmpty;
 }
 
 class Recommendation {
@@ -115,6 +195,25 @@ Future<List<Recommendation>> _keepOnMyPlatforms(
   return kept;
 }
 
+/// Se queda con las que cumplen temas y duración (mirando sus datos completos).
+Future<List<Recommendation>> _filterByMeta(
+  List<Recommendation> list, {
+  required Set<int> keywords,
+  required RuntimeFilter runtime,
+  int check = 40,
+}) async {
+  if (keywords.isEmpty && runtime == RuntimeFilter.any) return list;
+  final head = list.take(check).toList();
+  final metas = await Future.wait(head.map((r) => _safe(Tmdb.instance.meta(r.candidate.item))));
+  return [
+    for (var i = 0; i < head.length; i++)
+      if (metas[i] != null &&
+          runtime.fits(metas[i]!.runtime) &&
+          (keywords.isEmpty || metas[i]!.keywords.any(keywords.contains)))
+        head[i],
+  ];
+}
+
 Future<T?> _safe<T>(Future<T> f) async {
   try {
     return await f;
@@ -157,16 +256,20 @@ Future<RecResult> recommend(
     if (ranked.isEmpty) {
       ranked = rankCandidates(byKey.values, requiredGenres: required, minVotes: 1, exclude: isWatched);
     }
+    ranked = await _filterByMeta(ranked, keywords: q.keywords, runtime: q.runtime);
     if (onlyMine) {
       ranked = await _keepOnMyPlatforms(ranked, region: region, myProviders: myProviders, limit: limit);
     }
   } else {
-    final minVotes = q.type == 'tv' ? 150 : 300;
+    // Con temas hay menos títulos: bajamos un poco el mínimo de votos.
+    final minVotes = q.keywords.isNotEmpty ? (q.type == 'tv' ? 50 : 100) : (q.type == 'tv' ? 150 : 300);
     Map<String, String> params(String withGenres, int page) => {
           'sort_by': 'vote_average.desc',
           'vote_count.gte': '$minVotes',
           'page': '$page',
           if (withGenres.isNotEmpty) 'with_genres': withGenres,
+          if (q.keywords.isNotEmpty) 'with_keywords': q.keywords.join('|'),
+          ...q.runtime.params,
           if (onlyMine) 'watch_region': region,
           if (onlyMine) 'with_watch_providers': myProviders.join('|'),
           if (onlyMine) 'with_watch_monetization_types': 'flatrate|free|ads',
@@ -321,6 +424,8 @@ Future<RecResult> _recommendSimilar(
           'vote_count.gte': type == 'tv' ? '150' : '300',
           'with_genres': m.genres.join('|'),
           'page': '$page',
+          if (q.keywords.isNotEmpty) 'with_keywords': q.keywords.join('|'),
+          ...q.runtime.params,
           if (onlyMine) 'watch_region': region,
           if (onlyMine) 'with_watch_providers': myProviders.join('|'),
           if (onlyMine) 'with_watch_monetization_types': 'flatrate|free|ads',
@@ -378,13 +483,18 @@ Future<RecResult> _recommendSimilar(
   rough.sort((a, b) => b.$3.compareTo(a.$3));
 
   // Análisis completo de las 30 mejores: argumento (etiquetas), director, actores reales.
-  final shortlist = rough.take(30).toList();
+  // Con temas o duración hay que descartar más, así que analizamos más candidatas.
+  final shortlist = rough.take(q.hasMetaFilters ? 60 : 30).toList();
   final metas = await Future.wait(shortlist.map((e) => _safe(tmdb.meta(e.$2.item))));
   final scored = <Recommendation>[];
   for (var j = 0; j < shortlist.length; j++) {
     final (k, c, roughScore) = shortlist[j];
     final l = links[k]!;
     final m = metas[j];
+    if (q.hasMetaFilters &&
+        (m == null || !q.runtime.fits(m.runtime) || (q.keywords.isNotEmpty && !m.keywords.any(q.keywords.contains)))) {
+      continue;
+    }
     double score;
     final reasons = <String>[];
     if (m == null) {
@@ -573,6 +683,7 @@ Future<RecResult> recommendForMe({
   required String type,
   required bool onlyMine,
   bool includePending = false,
+  RuntimeFilter runtime = RuntimeFilter.any,
   required String region,
   required Set<int> myProviders,
   int limit = 10,
@@ -643,6 +754,7 @@ Future<RecResult> recommendForMe({
           'vote_count.gte': type == 'tv' ? '150' : '300',
           'with_genres': topGenres.join('|'),
           'page': '$page',
+          ...runtime.params,
           if (onlyMineOk) 'watch_region': region,
           if (onlyMineOk) 'with_watch_providers': myProviders.join('|'),
           if (onlyMineOk) 'with_watch_monetization_types': 'flatrate|free|ads',
@@ -679,12 +791,12 @@ Future<RecResult> recommendForMe({
       return rough(b).compareTo(rough(a));
     });
 
-  final shortlist = candidates.take(30).toList();
+  final shortlist = candidates.take(runtime == RuntimeFilter.any ? 30 : 60).toList();
   final metas = await Future.wait(shortlist.map((c) => _safe(tmdb.meta(c.item))));
   final scored = <(Recommendation, int?)>[];
   for (var i = 0; i < shortlist.length; i++) {
     final m = metas[i];
-    if (m == null) continue;
+    if (m == null || !runtime.fits(m.runtime)) continue;
     final c = shortlist[i];
     final s = tasteScore(profile, m, collabBoost: collabBoost[keyOf(c.item)] ?? 0);
     scored.add((

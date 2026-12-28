@@ -26,6 +26,9 @@ class _RecommendScreenState extends State<RecommendScreen> {
   bool _asDirector = false;
   bool _onlyMine = false;
   bool _includePending = false;
+  final Set<String> _themes = {}; // temas elegidos (nombre de la etiqueta en TMDB)
+  final Map<String, int> _themeIds = {};
+  RuntimeFilter _runtime = RuntimeFilter.any;
 
   bool _loading = false;
   String? _error;
@@ -47,6 +50,8 @@ class _RecommendScreenState extends State<RecommendScreen> {
         type: _type,
         genres: {..._genres},
         similars: [..._similars],
+        keywords: {for (final t in _themes) if (_themeIds[t] != null) _themeIds[t]!},
+        runtime: _runtime,
         person: _person,
         asDirector: _asDirector,
         onlyMine: _onlyMine,
@@ -81,7 +86,34 @@ class _RecommendScreenState extends State<RecommendScreen> {
 
   bool get _canRun => _taste ? Library.instance.ratedCount >= minRatingsForTaste : !_query.isEmpty;
 
+  /// Busca en TMDB el id de un tema al elegirlo.
+  Future<void> _toggleTheme(RecTheme t, bool on) async {
+    setState(() => on ? _themes.add(t.query) : _themes.remove(t.query));
+    if (!on || _themeIds.containsKey(t.query)) return;
+    try {
+      final id = await Tmdb.instance.keywordId(t.query);
+      if (!mounted) return;
+      setState(() {
+        if (id != null) {
+          _themeIds[t.query] = id;
+        } else {
+          _themes.remove(t.query);
+        }
+      });
+    } catch (_) {
+      if (mounted) setState(() => _themes.remove(t.query));
+    }
+  }
+
   Future<void> _run() async {
+    // Espera a que estén localizados los temas elegidos.
+    final missing = _themes.where((t) => !_themeIds.containsKey(t)).toList();
+    for (final t in missing) {
+      try {
+        final id = await Tmdb.instance.keywordId(t);
+        if (id != null) _themeIds[t] = id;
+      } catch (_) {}
+    }
     final q = _query;
     if (!_canRun) return;
     final id = ++_requestId;
@@ -97,6 +129,7 @@ class _RecommendScreenState extends State<RecommendScreen> {
               type: _type,
               onlyMine: _onlyMine,
               includePending: _includePending,
+              runtime: _runtime,
               region: AppState.instance.home.value,
               myProviders: lib.myProviders,
             )
@@ -184,6 +217,22 @@ class _RecommendScreenState extends State<RecommendScreen> {
           ),
           const SizedBox(height: 18),
 
+          // --- Temas (géneros más concretos)
+          _SectionTitle(tr('Temas', 'Themes'), trailing: tr('Basta con uno', 'Any of them')),
+          Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            children: [
+              for (final t in recThemes)
+                FilterChip(
+                  label: Text(t.label),
+                  selected: _themes.contains(t.query),
+                  onSelected: (v) => _toggleTheme(t, v),
+                ),
+            ],
+          ),
+          const SizedBox(height: 18),
+
           // --- Similar a
           _SectionTitle(
             isTv ? tr('Serie similar a', 'Series similar to') : tr('Película similar a', 'Movie similar to'),
@@ -254,6 +303,23 @@ class _RecommendScreenState extends State<RecommendScreen> {
           ] else
             _TasteInfo(),
           const SizedBox(height: 12),
+
+          // --- Duración (en los dos modos)
+          const SizedBox(height: 6),
+          _SectionTitle(isTv ? tr('Duración del episodio', 'Episode length') : tr('Duración', 'Length')),
+          Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            children: [
+              for (final f in RuntimeFilter.values)
+                ChoiceChip(
+                  label: Text(f.label),
+                  selected: _runtime == f,
+                  onSelected: (_) => setState(() => _runtime = f),
+                ),
+            ],
+          ),
+          const SizedBox(height: 8),
 
           // --- Solo en mis plataformas
           SwitchListTile(
